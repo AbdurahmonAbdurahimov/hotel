@@ -31,3 +31,8 @@ Proof: `Maya cancels R101: True` followed by `Free rooms 12-14 Nov: R7, R8`.
 A booking can be looked up by its id.
 Check: R101 → Maya, R7, 12–14 November, Confirmed.
 Proof: `ReservationStore.find("R101")` returns Maya's reservation for R7 on 12–14 November.
+
+## R6 · Safe confirmation failure
+If sending a confirmation fails after the reservation is saved, the booking stays Confirmed and the app returns `Accepted <id>` with `notification_failed=True`.
+Check: FakeNotificationSender fails → `Accepted R101`, `notification_failed=True`, `store.count() == 1`.
+Proof: `test_a_failed_confirmation_keeps_the_booking` passes.

@@ -18,3 +18,20 @@ When Maya and Omar both book R7 for 12–14 Nov at the same moment with `slow_st
 
 ## The race
 Running `python3 hotel_booking.py --race` confirms a double booking (`Confirmed reservations for R7 on 12-14 Nov: 2`). This happens because `BookingService.reserve` uses a non-atomic **check-then-act** sequence (`has_overlap` followed by `sleep` then `save`) without any lock or database constraint.
+
+---
+
+# P04 design notes
+
+## Refactoring
+Today we restructure the P03 code into modules (`domain.py`, `stores.py`, `notifications.py`, `booking.py`, `main.py`) without changing any externally visible behaviour for R1–R5.
+
+## What our code breaks
+In P03, `BookingService` violated:
+- **Dependency Inversion Principle (DIP)**: `BookingService` depended directly on concrete `ReservationStore` and `EmailSender` instead of abstractions (`Protocol`s).
+- **Open/Closed Principle (OCP)**: Adding SMS confirmations or PostgreSQL storage required editing `BookingService`.
+
+## Proof
+- `python3 -m unittest -v` runs 8 tests (6 locking P03 behaviour + R6 failed confirmation + SMS without changing `BookingService`) — all pass.
+- `python3 main.py` prints the exact 9 demo lines from P03.
+- `python3 main.py --race` still shows the double booking (concurrency is fixed in P09).
