@@ -35,3 +35,19 @@ In P03, `BookingService` violated:
 - `python3 -m unittest -v` runs 8 tests (6 locking P03 behaviour + R6 failed confirmation + SMS without changing `BookingService`) — all pass.
 - `python3 main.py` prints the exact 9 demo lines from P03.
 - `python3 main.py --race` still shows the double booking (concurrency is fixed in P09).
+
+---
+
+# P07 design notes
+
+## API decisions
+- Three HTTP endpoints (`GET /rooms/availability`, `POST /reservations`, `DELETE /reservations/{id}`) plus `GET /openapi.yaml` live in `hotel_booking/api.py` outside the four modules.
+- Errors use RFC 9457 Problem Details (`application/problem+json`) with five titles: `Unavailable`, `InvalidDates`, `UnknownRoom`, `InvalidRequest`, `NotFound`.
+- Search uses cursor pagination (`limit`, `after`, `next`).
+
+## API tests
+- `test_api.py` runs 4 HTTP-in/HTTP-out tests via FastAPI `TestClient` against `InMemoryReservationStore` (no Docker needed for unit/API tests).
+
+## After
+- 15 green checks (8 behaviour + 3 architecture border checks + 4 API tests).
+- `PostgresRoomCatalog` and `PostgresReservationStore` persist rooms and reservations in PostgreSQL 18 via Docker Compose.
