@@ -1,8 +1,8 @@
-"""P08 - Hotel booking: the P07 web app with a Redis cache for free-room searches.
+"""P09 - Hotel booking: the P08 app with the booking rule protected by PostgreSQL.
 
-python main.py          -> the API on http://localhost:5080 (first: docker compose up -d)
-python main.py --demo   -> the P06 demo, with the data in lists
-python main.py --race   -> two guests book the same room at the same moment
+  python main.py             the HTTP API on http://localhost:5080 (HOTEL_PORT changes the port)
+  python main.py --demo      the P06 demo, on a list in memory
+  python main.py --race      the P06 race, on a list in memory
 """
 from __future__ import annotations
 
@@ -95,16 +95,23 @@ def run_api() -> None:
     redis = Redis(host="localhost", port=int(os.getenv("HOTEL_REDIS_PORT", "6379")), decode_responses=True)
     redis.ping()  # stop here if Redis is not running
     cache = AvailabilityCache(RedisKeyValueStore(redis))
+    # Step 1 widens the gap between the check and the save, so the race happens every run.
+    slow_step = float(os.getenv("HOTEL_SLOW_STEP", "0"))
 
     @contextmanager
     def unit_of_work():
         # One request: a fresh store over its own session, counted for GET /stats; save what changed at the end.
         with Session(engine) as session:
             store = PostgresReservationStore(session, rooms)
-            yield BookingService(rooms, CountingReservationStore(store, stats), email)
+            yield BookingService(rooms, CountingReservationStore(store, stats), email, slow_step_seconds=slow_step)
             store.save_changes()
 
-    uvicorn.run(create_app(rooms, unit_of_work, stats, cache), host="localhost", port=5080)
+    # Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
+    uvicorn.run(
+        create_app(rooms, unit_of_work, stats, cache),
+        host="localhost",
+        port=int(os.getenv("HOTEL_PORT", "5080")),
+    )
 
 
 if __name__ == "__main__":

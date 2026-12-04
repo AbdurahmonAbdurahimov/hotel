@@ -6,7 +6,7 @@ import unittest
 from datetime import date
 
 from hotel_booking.notifications.internal import SmsNotificationSender
-from hotel_booking.reservations import BookingService, DateRange, Guest
+from hotel_booking.reservations import BookingService, DateRange, Guest, OverlapRejected, Reservation
 from hotel_booking.reservations.internal import InMemoryReservationStore
 from hotel_booking.rooms import Room
 
@@ -87,6 +87,21 @@ class BookingServiceTests(unittest.TestCase):
         service = BookingService([R7, R8], InMemoryReservationStore(), sms)
         service.reserve(MAYA, R7, nov(12, 14))
         self.assertEqual(1, sms.sent)
+
+    def test_the_store_refuses_an_overlapping_save_even_without_the_pre_check(self) -> None:
+        store = InMemoryReservationStore()
+        stay = DateRange(date(2026, 11, 12), date(2026, 11, 14))
+        store.save(Reservation("R101", Guest("Maya", "maya@example.com"), R7, stay))
+
+        overlapping = Reservation(
+            "R102",
+            Guest("Omar", "omar@example.com"),
+            R7,
+            DateRange(date(2026, 11, 13), date(2026, 11, 15)),
+        )
+        with self.assertRaises(OverlapRejected):
+            store.save(overlapping)
+        self.assertEqual(1, store.count_confirmed(R7, stay))
 
 
 if __name__ == "__main__":

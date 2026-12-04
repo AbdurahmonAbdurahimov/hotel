@@ -63,3 +63,13 @@ In P03, `BookingService` violated:
 ## After
 - 17 green tests (8 behaviour + 3 architecture border checks + 6 API tests).
 - `tools/measure.py` benchmarks 1,000 searches and prints latency + `GET /stats` delta.
+
+---
+
+# P09 design notes
+
+## Concurrency fix
+- Replaced row-count IDs with `reservation_ids` sequence (`nextval`) in PostgreSQL and locked counter in `InMemoryReservationStore`.
+- Enforced `reservations_no_overlap` GiST exclusion constraint in PostgreSQL (`db/init.sql`) and `threading.Lock` + overlap check inside `InMemoryReservationStore.save`.
+- `BookingService.reserve` catches `OverlapRejected` and returns `Unavailable` (`409 Conflict`).
+- 19 green checks (8 behaviour + 3 architecture + 7 API + 1 store overlap test).

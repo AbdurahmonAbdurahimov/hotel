@@ -1,16 +1,18 @@
-"""The six API tests: HTTP in, HTTP out, with the reservations and cache in memory.
+"""The seven API tests: HTTP in, HTTP out, with the reservations and cache in memory.
 
 Run them with the other tests from the hotel-booking folder:  python -m unittest -v
 """
+import threading
 import unittest
 from contextlib import contextmanager
+from datetime import date
 
 from fastapi.testclient import TestClient
 
 from hotel_booking.api import CountingReservationStore, Stats, create_app
 from hotel_booking.api_cache import AvailabilityCache
 from hotel_booking.notifications.internal import EmailNotificationSender
-from hotel_booking.reservations import BookingService
+from hotel_booking.reservations import BookingService, DateRange
 from hotel_booking.reservations.internal import InMemoryReservationStore
 from hotel_booking.rooms import Room
 
@@ -42,16 +44,26 @@ class InMemoryKeyValueStore:
         self._values[key] = str(int(self._values.get(key, "0")) + 1)
 
 
-def new_client() -> TestClient:
-    """The web app with the in-memory store and cache; FastAPI's TestClient sends the requests without a network."""
+def new_app(slow_step_seconds: float = 0):
     stats = Stats()
-    service = BookingService([R7, R8], CountingReservationStore(InMemoryReservationStore(), stats), EmailNotificationSender())
+    store = InMemoryReservationStore()
+    service = BookingService(
+        [R7, R8],
+        CountingReservationStore(store, stats),
+        EmailNotificationSender(),
+        slow_step_seconds=slow_step_seconds,
+    )
 
     @contextmanager
     def unit_of_work():
-        yield service  # a list in memory has nothing to save at the end of a request
+        yield service
 
-    return TestClient(create_app([R7, R8], unit_of_work, stats, AvailabilityCache(InMemoryKeyValueStore())))
+    return create_app([R7, R8], unit_of_work, stats, AvailabilityCache(InMemoryKeyValueStore())), store
+
+
+def new_client() -> TestClient:
+    app, _ = new_app()
+    return TestClient(app)
 
 
 class ApiTests(unittest.TestCase):
@@ -100,6 +112,23 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(ONLY_R8, client.get(SEARCH).text)
         self.assertEqual(204, client.delete("/reservations/R101").status_code)
         self.assertEqual(BOTH_FREE, client.get(SEARCH).text)
+
+    def test_two_bookings_at_the_same_moment_give_the_room_one_reservation(self) -> None:
+        """Step 1's race, as a test. Both requests pass the pre-check; only one may be saved."""
+        app, store = new_app(slow_step_seconds=0.3)
+        client = TestClient(app)
+        answers: dict[str, int] = {}
+
+        maya = threading.Thread(target=lambda: answers.update(maya=client.post("/reservations", json=MAYA).status_code))
+        omar = threading.Thread(target=lambda: answers.update(omar=client.post("/reservations", json=OMAR).status_code))
+        maya.start()
+        omar.start()
+        maya.join()
+        omar.join()
+
+        self.assertEqual([201, 409], sorted(answers.values()))
+        stay = DateRange(date(2026, 11, 12), date(2026, 11, 14))
+        self.assertEqual(1, store.count_confirmed(R7, stay))
 
 
 if __name__ == "__main__":
