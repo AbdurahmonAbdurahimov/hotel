@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hotel booking API
-  version: 1.1.0
+  version: 1.4.0
   description: Search free rooms, book a room and cancel a reservation.
 servers:
   - url: http://localhost:5080
@@ -72,6 +72,21 @@ paths:
           $ref: "#/components/responses/Problem"
           description: IdempotencyKeyReused when the Idempotency-Key header was already used for a different request.
   /reservations/{id}:
+    get:
+      operationId: getReservation
+      summary: Look up a reservation by id
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          example: R101
+      responses:
+        "200":
+          description: The reservation details.
+        "404":
+          $ref: "#/components/responses/Problem"
+          description: NotFound when there is no reservation with this id.
     delete:
       operationId: cancel
       summary: Cancel a confirmed reservation

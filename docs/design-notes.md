@@ -93,3 +93,13 @@ In P03, `BookingService` violated:
 - `POST /reservations` reads optional `Idempotency-Key`, hashes `guestName|guestEmail|room|checkIn|checkOut` with MD5, returns `201` on repeat, `422 IdempotencyKeyReused` on mismatched payload, and releases the key when a booking is refused.
 - Added `with_backoff` (`hotel_booking/api_retry.py`) with exponential backoff, full jitter, and deadline.
 - 26 green checks (22 from P10 + 4 P11 idempotency & retry tests).
+
+---
+
+# P12 design notes
+
+## Read replica & read-your-writes
+- Added `GET /reservations/{id}` and `BookingService.find_reservation`.
+- Added `hotel_booking/api_reads.py` (`ReadFrom`, `ReadAnswer`, `ReadYourWrites`) using the `hotel-wrote-at` cookie with a 5-second read-your-writes window.
+- `GET /rooms/availability` (on cache miss) and `GET /reservations/{id}` route to `primary` within 5 s of a write and to `replica` otherwise (falling back to `primary` if the replica is unreachable), reporting `Hotel-Read-From`.
+- 30 green checks (26 from P11 + 4 P12 read-replica tests).

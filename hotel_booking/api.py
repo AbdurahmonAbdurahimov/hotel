@@ -13,11 +13,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import Body, FastAPI, Header
+from fastapi import Body, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
 from hotel_booking.api_cache import AvailabilityCache
+from hotel_booking.api_reads import READ_FROM_HEADER, ReadAnswer, ReadFrom, ReadWork, ReadYourWrites
 from hotel_booking.notifications import NotificationCounts
 from hotel_booking.reservations import (
     BookingResult,
@@ -133,6 +134,8 @@ def create_app(
     stats: Stats,
     cache: AvailabilityCache,
     notification_counts: Callable[[], NotificationCounts] | None = None,
+    reads: ReadWork | None = None,
+    own_writes: ReadYourWrites | None = None,
 ) -> FastAPI:
     # docs/openapi.yaml is the contract, so FastAPI must not publish one of its own.
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
@@ -161,7 +164,9 @@ def create_app(
         return JSONResponse(data)
 
     @app.get("/rooms/availability")
-    def find_free_rooms(checkIn: str = "", checkOut: str = "", limit: str = "20", after: str = "") -> JSONResponse:
+    def find_free_rooms(
+        request: Request, checkIn: str = "", checkOut: str = "", limit: str = "20", after: str = ""
+    ) -> JSONResponse:
         check_in, check_out = parse_date(checkIn), parse_date(checkOut)
         if check_in is None or check_out is None:
             return problem(400, "InvalidDates", DATE_DETAIL)
@@ -175,20 +180,26 @@ def create_app(
         # Cache-aside (L04): Redis first; only on a miss ask PostgreSQL, then keep a copy.
         key = cache.key(checkIn, checkOut)
         cached = cache.get(key)
+        read_from = None
         if cached is not None:
             stats.add("cacheHits")
             numbers = cached.split(",") if cached else []
             free = [room for room in rooms if room.number in numbers]
         else:
             stats.add("cacheMisses")
-            with unit_of_work() as (service, _):
-                free = service.find_free_rooms(stay)
+            if reads is not None and own_writes is not None:
+                answer = reads(own_writes.choose(request), lambda service: service.find_free_rooms(stay))
+                free = answer.result  # type: ignore[assignment]
+                read_from = answer.read_from
+            else:
+                with unit_of_work() as (service, _):
+                    free = service.find_free_rooms(stay)
             cache.set(key, ",".join(sorted(room.number for room in free)))
 
         # Cursor pagination (L04): the rooms after the last one the client has seen, in text order.
         rest = sorted((room for room in free if room.number > after), key=lambda room: room.number)
         page = rest[: int(limit)]
-        return JSONResponse(
+        response = JSONResponse(
             {
                 "checkIn": checkIn,
                 "checkOut": checkOut,
@@ -196,6 +207,9 @@ def create_app(
                 "next": page[-1].number if len(rest) > len(page) else None,
             }
         )
+        if read_from is not None:
+            response.headers[READ_FROM_HEADER] = read_from.value
+        return response
 
     @app.post("/reservations")
     def reserve(
@@ -236,7 +250,36 @@ def create_app(
 
         if answer.status_code == 201:
             cache.invalidate()  # after the unit of work: the booking is saved in PostgreSQL
+            if own_writes is not None:
+                own_writes.remember(answer)
         return answer
+
+    @app.get("/reservations/{reservation_id}")
+    def get_reservation(reservation_id: str, request: Request) -> JSONResponse:
+        if reads is not None and own_writes is not None:
+            read_answer = reads(own_writes.choose(request), lambda service: service.find_reservation(reservation_id))
+            reservation = read_answer.result
+            read_from = read_answer.read_from
+        else:
+            with unit_of_work() as (service, _):
+                reservation = service.find_reservation(reservation_id)
+            read_from = ReadFrom.PRIMARY
+
+        if reservation is None:
+            response = problem(404, "NotFound", f"There is no reservation {reservation_id}.")
+        else:
+            response = JSONResponse(
+                {
+                    "id": reservation.id,
+                    "guestName": reservation.guest.name,
+                    "room": reservation.room.number,
+                    "checkIn": reservation.stay.check_in.isoformat(),
+                    "checkOut": reservation.stay.check_out.isoformat(),
+                    "status": reservation.status.value,
+                }
+            )
+        response.headers[READ_FROM_HEADER] = read_from.value
+        return response
 
     @app.delete("/reservations/{reservation_id}")
     def cancel(reservation_id: str) -> Response:
@@ -245,6 +288,9 @@ def create_app(
         if not cancelled:
             return problem(404, "NotFound", f"There is no confirmed reservation {reservation_id}.")
         cache.invalidate()  # after the unit of work: the cancel is saved in PostgreSQL
-        return Response(status_code=204)
+        response = Response(status_code=204)
+        if own_writes is not None:
+            own_writes.remember(response)
+        return response
 
     return app

@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import uvicorn
 from sqlalchemy import create_engine
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from hotel_booking.api import CountingReservationStore, Stats, create_app
 from hotel_booking.api_cache import AvailabilityCache, RedisKeyValueStore
+from hotel_booking.api_reads import ReadAnswer, ReadFrom, ReadYourWrites
 from hotel_booking.notifications.internal import EmailNotificationSender, QueuedNotificationSender
 from hotel_booking.reservations import BookingResult, BookingService, DateRange, Guest
 from hotel_booking.reservations.internal import (
@@ -93,6 +94,8 @@ def run_api() -> None:
     # The wiring for the web app: PostgreSQL and Redis from docker-compose.yml
     # (HOTEL_DB_PORT and HOTEL_REDIS_PORT only if 5432 or 6379 is taken).
     engine = create_engine(f"postgresql+psycopg://hotel:hotel@localhost:{os.getenv('HOTEL_DB_PORT', '5432')}/hotel")
+    replica_port = os.getenv("HOTEL_REPLICA_PORT", os.getenv("HOTEL_DB_PORT", "5432"))
+    replica_engine = create_engine(f"postgresql+psycopg://hotel:hotel@localhost:{replica_port}/hotel")
     rooms = PostgresRoomCatalog(engine).all()
     email = EmailNotificationSender(send_seconds=float(os.getenv("HOTEL_EMAIL_SECONDS", "0")))
     notifications = QueuedNotificationSender(
@@ -116,10 +119,28 @@ def run_api() -> None:
             yield BookingService(rooms, CountingReservationStore(store, stats), notifications, slow_step_seconds=slow_step), keys
             store.save_changes()
 
+    def reads(wanted: ReadFrom, work):
+        target_engine = engine if wanted == ReadFrom.PRIMARY else replica_engine
+        try:
+            with Session(target_engine) as session:
+                store = PostgresReservationStore(session, rooms)
+                return ReadAnswer(work(BookingService(rooms, CountingReservationStore(store, stats), notifications)), wanted)
+        except Exception:
+            if wanted == ReadFrom.PRIMARY:
+                raise
+            with Session(engine) as session:
+                store = PostgresReservationStore(session, rooms)
+                return ReadAnswer(
+                    work(BookingService(rooms, CountingReservationStore(store, stats), notifications)),
+                    ReadFrom.PRIMARY,
+                )
+
+    own_writes = ReadYourWrites(lambda: datetime.now(timezone.utc), timedelta(seconds=5))
+
     # Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
     try:
         uvicorn.run(
-            create_app(rooms, unit_of_work, stats, cache, notifications.counts),
+            create_app(rooms, unit_of_work, stats, cache, notifications.counts, reads, own_writes),
             host="localhost",
             port=int(os.getenv("HOTEL_PORT", "5080")),
         )
