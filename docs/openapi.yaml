@@ -68,6 +68,9 @@ paths:
         "409":
           $ref: "#/components/responses/Problem"
           description: Unavailable when the room is booked for at least one night of the stay.
+        "422":
+          $ref: "#/components/responses/Problem"
+          description: IdempotencyKeyReused when the Idempotency-Key header was already used for a different request.
   /reservations/{id}:
     delete:
       operationId: cancel
@@ -139,7 +142,7 @@ components:
       properties:
         title:
           type: string
-          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound]
+          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, IdempotencyKeyReused]
           description: The error's name. Clients compare this value; detail is for people.
         status: { type: integer }
         detail: { type: string }

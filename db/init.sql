@@ -33,4 +33,12 @@ CREATE TABLE reservations (
 -- nextval never returns the same number twice, even to two transactions running at the same moment.
 CREATE SEQUENCE reservation_ids START 101;
 
+-- P11: idempotency keys, claimed inside the same transaction as the reservation.
+CREATE TABLE idempotency_keys (
+    key            text PRIMARY KEY,
+    request_hash   text NOT NULL,
+    reservation_id text,
+    created_at     timestamptz NOT NULL DEFAULT now()
+);
+
 INSERT INTO rooms (number, type) VALUES ('R7', 'Standard'), ('R8', 'Deluxe');

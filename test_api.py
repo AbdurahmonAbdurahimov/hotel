@@ -11,9 +11,10 @@ from fastapi.testclient import TestClient
 
 from hotel_booking.api import CountingReservationStore, Stats, create_app
 from hotel_booking.api_cache import AvailabilityCache
+from hotel_booking.api_retry import with_backoff
 from hotel_booking.notifications.internal import EmailNotificationSender
 from hotel_booking.reservations import BookingService, DateRange
-from hotel_booking.reservations.internal import InMemoryReservationStore
+from hotel_booking.reservations.internal import InMemoryIdempotencyStore, InMemoryReservationStore
 from hotel_booking.rooms import Room
 
 R7 = Room("R7", "Standard")
@@ -47,6 +48,7 @@ class InMemoryKeyValueStore:
 def new_app(slow_step_seconds: float = 0):
     stats = Stats()
     store = InMemoryReservationStore()
+    keys = InMemoryIdempotencyStore()
     service = BookingService(
         [R7, R8],
         CountingReservationStore(store, stats),
@@ -56,7 +58,7 @@ def new_app(slow_step_seconds: float = 0):
 
     @contextmanager
     def unit_of_work():
-        yield service
+        yield service, keys
 
     return create_app([R7, R8], unit_of_work, stats, AvailabilityCache(InMemoryKeyValueStore())), store
 
@@ -129,6 +131,64 @@ class ApiTests(unittest.TestCase):
         self.assertEqual([201, 409], sorted(answers.values()))
         stay = DateRange(date(2026, 11, 12), date(2026, 11, 14))
         self.assertEqual(1, store.count_confirmed(R7, stay))
+
+    def test_a_retry_with_the_same_idempotency_key_returns_the_first_booking(self) -> None:
+        client = new_client()
+        first = client.post("/reservations", json=MAYA, headers={"Idempotency-Key": "maya-key-1"})
+        retry = client.post("/reservations", json=MAYA, headers={"Idempotency-Key": "maya-key-1"})
+        self.assertEqual(201, first.status_code)
+        self.assertEqual(201, retry.status_code)
+        self.assertEqual(first.json()["id"], retry.json()["id"])
+
+    def test_reusing_an_idempotency_key_for_a_different_request_returns_422(self) -> None:
+        client = new_client()
+        first = client.post("/reservations", json=MAYA, headers={"Idempotency-Key": "shared-key"})
+        self.assertEqual(201, first.status_code)
+        second = client.post("/reservations", json=OMAR, headers={"Idempotency-Key": "shared-key"})
+        self.assertEqual(422, second.status_code)
+        self.assertEqual("IdempotencyKeyReused", second.json()["title"])
+
+    def test_a_refused_booking_releases_its_idempotency_key(self) -> None:
+        client = new_client()
+        bad = client.post(
+            "/reservations",
+            json={**MAYA, "checkIn": "2026-11-15", "checkOut": "2026-11-15"},
+            headers={"Idempotency-Key": "retry-key"},
+        )
+        self.assertEqual(400, bad.status_code)
+        fixed = client.post("/reservations", json=MAYA, headers={"Idempotency-Key": "retry-key"})
+        self.assertEqual(201, fixed.status_code)
+
+    def test_the_retry_helper_stops_at_its_deadline(self) -> None:
+        attempts = 0
+        slept = 0
+        clock = 0
+        attempt_ms = 0
+
+        def operation() -> str:
+            nonlocal attempts, clock
+            attempts += 1
+            clock += attempt_ms
+            raise RuntimeError("the server never answered")
+
+        def sleep(ms: int) -> None:
+            nonlocal slept, clock
+            slept += ms
+            clock += ms
+
+        with self.assertRaises(RuntimeError) as failure:
+            with_backoff(operation, deadline_ms=1000, wait=lambda ceiling: ceiling, sleep=sleep, now=lambda: clock)
+
+        self.assertEqual("the server never answered", str(failure.exception))
+        self.assertEqual(4, attempts)
+        self.assertEqual(700, slept)
+
+        attempts, slept, clock, attempt_ms = 0, 0, 0, 300
+        with self.assertRaises(RuntimeError):
+            with_backoff(operation, deadline_ms=1000, wait=lambda ceiling: ceiling, sleep=sleep, now=lambda: clock)
+
+        self.assertEqual(3, attempts)
+        self.assertEqual(300, slept)
 
 
 if __name__ == "__main__":

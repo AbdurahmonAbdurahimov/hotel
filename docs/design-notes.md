@@ -83,3 +83,13 @@ In P03, `BookingService` violated:
 - `GET /stats` reports `notificationsAccepted`, `notificationsRejected`, `notificationsCompleted`, `notificationsQueued` when `notification_counts` is wired.
 - `main.py` drains the queue on shutdown (`notifications.close(drain=True)`).
 - 22 green checks (all 19 from P09 + 3 queue tests).
+
+---
+
+# P11 design notes
+
+## Idempotency & Retries
+- Added `IdempotencyStore` & `KeyClaim` (`hotel_booking/reservations/idempotency.py`), backed by `InMemoryIdempotencyStore` and `PostgresIdempotencyStore` (`idempotency_keys` table in `db/init.sql`).
+- `POST /reservations` reads optional `Idempotency-Key`, hashes `guestName|guestEmail|room|checkIn|checkOut` with MD5, returns `201` on repeat, `422 IdempotencyKeyReused` on mismatched payload, and releases the key when a booking is refused.
+- Added `with_backoff` (`hotel_booking/api_retry.py`) with exponential backoff, full jitter, and deadline.
+- 26 green checks (22 from P10 + 4 P11 idempotency & retry tests).
