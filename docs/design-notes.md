@@ -73,3 +73,13 @@ In P03, `BookingService` violated:
 - Enforced `reservations_no_overlap` GiST exclusion constraint in PostgreSQL (`db/init.sql`) and `threading.Lock` + overlap check inside `InMemoryReservationStore.save`.
 - `BookingService.reserve` catches `OverlapRejected` and returns `Unavailable` (`409 Conflict`).
 - 19 green checks (8 behaviour + 3 architecture + 7 API + 1 store overlap test).
+
+---
+
+# P10 design notes
+
+## Async notifications
+- Added `QueuedNotificationSender` with bounded queue (`capacity=10`, `workers=1`) and non-blocking `put_nowait`.
+- `GET /stats` reports `notificationsAccepted`, `notificationsRejected`, `notificationsCompleted`, `notificationsQueued` when `notification_counts` is wired.
+- `main.py` drains the queue on shutdown (`notifications.close(drain=True)`).
+- 22 green checks (all 19 from P09 + 3 queue tests).

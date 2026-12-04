@@ -2,10 +2,16 @@
 
 Run them from the hotel-booking folder:  python -m unittest -v
 """
+import time
 import unittest
 from datetime import date
 
-from hotel_booking.notifications.internal import SmsNotificationSender
+from hotel_booking.notifications import Confirmation
+from hotel_booking.notifications.internal import (
+    EmailNotificationSender,
+    QueuedNotificationSender,
+    SmsNotificationSender,
+)
 from hotel_booking.reservations import BookingService, DateRange, Guest, OverlapRejected, Reservation
 from hotel_booking.reservations.internal import InMemoryReservationStore
 from hotel_booking.rooms import Room
@@ -102,6 +108,52 @@ class BookingServiceTests(unittest.TestCase):
         with self.assertRaises(OverlapRejected):
             store.save(overlapping)
         self.assertEqual(1, store.count_confirmed(R7, stay))
+
+    @staticmethod
+    def _confirmation(number: int) -> Confirmation:
+        return Confirmation(f"R{101 + number}", "maya@example.com", "R7", date(2026, 11, 12), date(2026, 11, 14))
+
+    def test_a_booking_does_not_wait_for_a_slow_confirmation(self):
+        slow = EmailNotificationSender(send_seconds=1)
+        notifications = QueuedNotificationSender(slow, capacity=10, workers=1)
+        self.addCleanup(notifications.close, False)
+
+        started = time.monotonic()
+        notifications.send_confirmation(self._confirmation(1))
+        handed_over = time.monotonic() - started
+
+        self.assertLess(handed_over, 0.1, "handing the email to the queue must be immediate")
+        self.assertEqual(0, slow.sent, "and the email has not been sent yet")
+        self.assertEqual(1, notifications.counts().accepted)
+
+    def test_a_burst_larger_than_the_bound_is_refused_and_counted(self):
+        notifications = QueuedNotificationSender(EmailNotificationSender(send_seconds=1), capacity=10, workers=1)
+        self.addCleanup(notifications.close, False)
+
+        for number in range(30):
+            notifications.send_confirmation(self._confirmation(number))
+
+        counts = notifications.counts()
+        self.assertEqual(30, counts.accepted + counts.rejected)
+        self.assertLessEqual(counts.queued, 10)
+        self.assertGreater(counts.rejected, 0)
+        in_flight = counts.accepted - counts.completed - counts.queued
+        self.assertGreaterEqual(in_flight, 0)
+        self.assertLessEqual(in_flight, 1)
+
+    def test_a_drained_shutdown_finishes_everything_it_accepted(self):
+        slow = EmailNotificationSender(send_seconds=0.02)
+        notifications = QueuedNotificationSender(slow, capacity=10, workers=1)
+        for number in range(10):
+            notifications.send_confirmation(self._confirmation(number))
+
+        notifications.close(drain=True)
+
+        counts = notifications.counts()
+        self.assertEqual(10, counts.accepted)
+        self.assertEqual(10, counts.completed)
+        self.assertEqual(0, counts.queued)
+        self.assertEqual(10, slow.sent)
 
 
 if __name__ == "__main__":
