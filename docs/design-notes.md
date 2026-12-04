@@ -51,3 +51,15 @@ In P03, `BookingService` violated:
 ## After
 - 15 green checks (8 behaviour + 3 architecture border checks + 4 API tests).
 - `PostgresRoomCatalog` and `PostgresReservationStore` persist rooms and reservations in PostgreSQL 18 via Docker Compose.
+
+---
+
+# P08 design notes
+
+## Cache rule
+- Only `GET /rooms/availability` reads/writes the Redis cache (`availability:v{version}:{checkIn}:{checkOut}`, TTL 30s).
+- `POST /reservations` and `DELETE /reservations/{id}` never read the cache; they always check PostgreSQL and call `cache.invalidate()` (`INCR availability:version`) after the unit of work commits.
+
+## After
+- 17 green tests (8 behaviour + 3 architecture border checks + 6 API tests).
+- `tools/measure.py` benchmarks 1,000 searches and prints latency + `GET /stats` delta.
