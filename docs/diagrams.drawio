@@ -119,4 +119,33 @@
       </root>
     </mxGraphModel>
   </diagram>
+  <diagram id="context-map" name="Context map">
+    <mxGraphModel dx="1000" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="cm-res" value="Reservations (Core)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="300" y="160" width="180" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="cm-rooms" value="Rooms" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="60" y="160" width="150" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="cm-notif" value="Notifications" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="570" y="100" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="cm-pay" value="Payments" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="570" y="230" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="cm-e1" value="asks for free rooms" style="endArrow=classic;html=1;" edge="1" parent="1" source="cm-res" target="cm-rooms">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cm-e2" value="ReservationConfirmed" style="endArrow=classic;html=1;" edge="1" parent="1" source="cm-res" target="cm-notif">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cm-e3" value="DepositRequested" style="endArrow=classic;html=1;" edge="1" parent="1" source="cm-res" target="cm-pay">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
 </mxfile>
