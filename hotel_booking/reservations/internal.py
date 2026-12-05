@@ -4,7 +4,7 @@ import threading
 from datetime import date
 
 from sqlalchemy import exists, func, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from hotel_booking.reservations.booking import OverlapRejected
@@ -13,6 +13,7 @@ from hotel_booking.reservations.idempotency import KeyClaim
 from hotel_booking.rooms import Room
 
 UNIQUE_VIOLATION = "23505"
+DEADLOCK_DETECTED = "40P01"
 
 # The name of the exclusion constraint in db/init.sql. The store recognises this one violation
 # and turns it into OverlapRejected; any other IntegrityError is a real fault and is re-raised.
@@ -92,27 +93,34 @@ class PostgresReservationStore:
         return f"R{seq}"
 
     def save(self, reservation: Reservation) -> None:
-        row = ReservationRow(
-            id=reservation.id,
-            guest_name=reservation.guest.name,
-            guest_email=reservation.guest.email,
-            room=reservation.room.number,
-            check_in=reservation.stay.check_in,
-            check_out=reservation.stay.check_out,
-            status=reservation.status.value,
-        )
-        try:
-            # A SAVEPOINT, so a refused INSERT rolls back only this statement. Without it the whole
-            # request's transaction would be poisoned and save_changes could not commit.
-            with self._session.begin_nested():
-                self._session.add(row)
-                self._session.flush()  # INSERT now: the constraint answers here, not at commit
-        except IntegrityError as error:
-            if NO_OVERLAP_CONSTRAINT in str(error.orig):
-                raise OverlapRejected(
-                    f"{reservation.room.number} already has a confirmed reservation for these nights."
-                ) from error
-            raise  # a duplicate id, or anything else: a real fault, not a double booking
+        for attempt in range(2):
+            row = ReservationRow(
+                id=reservation.id,
+                guest_name=reservation.guest.name,
+                guest_email=reservation.guest.email,
+                room=reservation.room.number,
+                check_in=reservation.stay.check_in,
+                check_out=reservation.stay.check_out,
+                status=reservation.status.value,
+            )
+            try:
+                # A SAVEPOINT, so a refused INSERT rolls back only this statement. Without it the whole
+                # request's transaction would be poisoned and save_changes could not commit.
+                with self._session.begin_nested():
+                    self._session.add(row)
+                    self._session.flush()  # INSERT now: the constraint answers here, not at commit
+                return
+            except OperationalError as error:
+                # GiST index page splits under concurrent inserts can occasionally deadlock; retry once.
+                if attempt == 0 and getattr(error.orig, "sqlstate", None) == DEADLOCK_DETECTED:
+                    continue
+                raise
+            except IntegrityError as error:
+                if NO_OVERLAP_CONSTRAINT in str(error.orig):
+                    raise OverlapRejected(
+                        f"{reservation.room.number} already has a confirmed reservation for these nights."
+                    ) from error
+                raise  # a duplicate id, or anything else: a real fault, not a double booking
 
     def find(self, reservation_id: str) -> Reservation | None:
         row = self._session.get(ReservationRow, reservation_id)
@@ -136,7 +144,7 @@ class PostgresReservationStore:
         """The end of the request: copy each loaded reservation's status to its row; SQLAlchemy writes what changed."""
         for row, reservation in self._loaded:
             row.status = reservation.status.value
-        self._session.commit()
+        self._session.flush()
 
     @staticmethod
     def _confirmed(room: Room, stay: DateRange):

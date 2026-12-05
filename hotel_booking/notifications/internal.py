@@ -30,9 +30,11 @@ class SmsNotificationSender:
 
     def __init__(self) -> None:
         self.sent = 0
+        self._lock = threading.Lock()
 
     def send_confirmation(self, confirmation: Confirmation) -> None:
-        self.sent += 1
+        with self._lock:
+            self.sent += 1
 
 
 class QueuedNotificationSender:

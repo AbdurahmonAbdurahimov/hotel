@@ -4,7 +4,6 @@ Run them with the other tests from the hotel-booking folder:  python -m unittest
 """
 import threading
 import unittest
-from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
@@ -78,9 +77,8 @@ def new_app(slow_step_seconds: float = 0, replica_is_behind: bool = False, clock
         slow_step_seconds=slow_step_seconds,
     )
 
-    @contextmanager
-    def unit_of_work():
-        yield service, keys
+    def unit_of_work(work):
+        return work(service, keys)
 
     def reads(wanted: ReadFrom, work):
         source = store if wanted == ReadFrom.PRIMARY else replica
@@ -234,8 +232,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(201, booked.status_code)
         page = read(client, "/reservations/R101", after=booked)
         self.assertEqual(200, page.status_code)
-        self.assertEqual("Maya", page.json()["guestName"])
-        self.assertEqual("Confirmed", page.json()["status"])
+        self.assertEqual(
+            {"id": "R101", "room": "R7", "checkIn": "2026-11-12", "checkOut": "2026-11-14", "status": "Confirmed"},
+            page.json(),
+        )
+        missing = read(client, "/reservations/R999", after=booked)
+        self.assertEqual(404, missing.status_code)
+        self.assertEqual("NotFound", missing.json()["title"])
 
     def test_a_guest_sees_her_own_booking_while_the_replica_is_behind(self) -> None:
         client = TestClient(new_app(replica_is_behind=True)[0])

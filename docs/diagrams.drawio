@@ -153,20 +153,39 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="m-main" value="main.py (wiring)" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
-          <mxGeometry x="300" y="30" width="180" height="50" as="geometry" />
+        <mxCell id="m-res" value="Reservations&#xa;(BookingService)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="290" y="60" width="220" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="m-res" value="hotel_booking.reservations" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
-          <mxGeometry x="290" y="130" width="200" height="60" as="geometry" />
+        <mxCell id="m-rooms" value="Rooms contract&#xa;(Room, RoomCatalog)" style="rounded=0;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="220" width="200" height="65" as="geometry" />
         </mxCell>
-        <mxCell id="m-rooms" value="hotel_booking.rooms" style="rounded=0;whiteSpace=wrap;html=1;" vertex="1" parent="1">
-          <mxGeometry x="60" y="250" width="180" height="60" as="geometry" />
+        <mxCell id="m-notif" value="Notifications contract&#xa;(Confirmation, NotificationSender)" style="rounded=0;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="290" y="220" width="220" height="65" as="geometry" />
         </mxCell>
-        <mxCell id="m-notif" value="hotel_booking.notifications" style="rounded=0;whiteSpace=wrap;html=1;" vertex="1" parent="1">
-          <mxGeometry x="300" y="250" width="200" height="60" as="geometry" />
+        <mxCell id="m-pay" value="Payments contract&#xa;(PaymentService, PaymentStatus)" style="rounded=0;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="560" y="220" width="210" height="65" as="geometry" />
         </mxCell>
-        <mxCell id="m-pay" value="hotel_booking.payments" style="rounded=0;whiteSpace=wrap;html=1;" vertex="1" parent="1">
-          <mxGeometry x="550" y="250" width="180" height="60" as="geometry" />
+        <mxCell id="m-notif-int" value="Notifications internal&#xa;(EmailNotificationSender)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="290" y="360" width="220" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="m-e1" value="Uses" style="endArrow=open;endFill=0;dashed=1;html=1;" edge="1" parent="1" source="m-res" target="m-rooms">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m-e2" value="Uses" style="endArrow=open;endFill=0;dashed=1;html=1;" edge="1" parent="1" source="m-res" target="m-notif">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m-e3" value="Uses" style="endArrow=open;endFill=0;dashed=1;html=1;" edge="1" parent="1" source="m-res" target="m-pay">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m-e4" value="Implements" style="endArrow=open;endFill=0;dashed=1;html=1;" edge="1" parent="1" source="m-notif-int" target="m-notif">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m-e5" value="Forbidden" style="endArrow=open;endFill=0;dashed=1;strokeColor=#b85450;fontColor=#b85450;html=1;" edge="1" parent="1" source="m-res" target="m-notif-int">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="240" y="260" />
+            </Array>
+          </mxGeometry>
         </mxCell>
       </root>
     </mxGraphModel>

@@ -14,7 +14,7 @@ import urllib.request
 
 MAYA = {"guestName": "Maya", "guestEmail": "maya@example.com", "room": "R7", "checkIn": "2026-11-12", "checkOut": "2026-11-14"}
 OMAR = {**MAYA, "guestName": "Omar", "guestEmail": "omar@example.com"}
-REASONS = {201: "201 Created", 409: "409 Conflict", 400: "400 Bad Request"}
+REASONS = {201: "201 Created", 409: "409 Conflict", 400: "400 Bad Request", 422: "422 Unprocessable Content"}
 
 
 def book(base: str, body: dict) -> str:

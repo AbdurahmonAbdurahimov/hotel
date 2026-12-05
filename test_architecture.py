@@ -13,12 +13,26 @@ def _imports_in(package_name: str) -> list[tuple[str, str]]:
     for path in sorted(pkg_dir.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         rel = str(path.relative_to(ROOT.parent))
+        # Package parts for resolving relative imports, e.g. ["hotel_booking", "reservations"]
+        pkg_parts = list(path.parent.relative_to(ROOT.parent).parts)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     results.append((rel, alias.name))
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                results.append((rel, node.module))
+            elif isinstance(node, ast.ImportFrom):
+                if node.level > 0:
+                    base_parts = pkg_parts[: len(pkg_parts) - (node.level - 1)]
+                    prefix = ".".join(base_parts)
+                    if node.module:
+                        mod = f"{prefix}.{node.module}" if prefix else node.module
+                        results.append((rel, mod))
+                    else:
+                        for alias in node.names:
+                            results.append((rel, f"{prefix}.{alias.name}" if prefix else alias.name))
+                elif node.module:
+                    results.append((rel, node.module))
+                    for alias in node.names:
+                        results.append((rel, f"{node.module}.{alias.name}"))
     return results
 
 

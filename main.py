@@ -1,4 +1,4 @@
-"""P09 - Hotel booking: the P08 app with the booking rule protected by PostgreSQL.
+"""P12 - Hotel booking: read replica, read-your-writes, idempotent retries, and bounded queue.
 
   python main.py             the HTTP API on http://localhost:5080 (HOTEL_PORT changes the port)
   python main.py --demo      the P06 demo, on a list in memory
@@ -10,18 +10,20 @@ import os
 import sys
 import threading
 import time
-from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
+from typing import Callable
 
 import uvicorn
-from sqlalchemy import create_engine
+from fastapi.responses import Response
+from sqlalchemy import Engine, create_engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from hotel_booking.api import CountingReservationStore, Stats, create_app
 from hotel_booking.api_cache import AvailabilityCache, RedisKeyValueStore
 from hotel_booking.api_reads import ReadAnswer, ReadFrom, ReadYourWrites
 from hotel_booking.notifications.internal import EmailNotificationSender, QueuedNotificationSender
-from hotel_booking.reservations import BookingResult, BookingService, DateRange, Guest
+from hotel_booking.reservations import BookingResult, BookingService, DateRange, Guest, IdempotencyStore
 from hotel_booking.reservations.internal import (
     InMemoryReservationStore,
     PostgresIdempotencyStore,
@@ -91,11 +93,14 @@ def run_race() -> None:
 def run_api() -> None:
     from redis import Redis
 
-    # The wiring for the web app: PostgreSQL and Redis from docker-compose.yml
-    # (HOTEL_DB_PORT and HOTEL_REDIS_PORT only if 5432 or 6379 is taken).
+    # The wiring for the web app: PostgreSQL, its replica, and Redis from docker-compose.yml
+    # (HOTEL_DB_PORT, HOTEL_REPLICA_PORT and HOTEL_REDIS_PORT only if 5432, 5433 or 6379 is taken).
     engine = create_engine(f"postgresql+psycopg://hotel:hotel@localhost:{os.getenv('HOTEL_DB_PORT', '5432')}/hotel")
-    replica_port = os.getenv("HOTEL_REPLICA_PORT", os.getenv("HOTEL_DB_PORT", "5432"))
-    replica_engine = create_engine(f"postgresql+psycopg://hotel:hotel@localhost:{replica_port}/hotel")
+    # P12: the same tables on the replica, through a second engine: one engine is one database.
+    replica = create_engine(
+        f"postgresql+psycopg://hotel:hotel@localhost:{os.getenv('HOTEL_REPLICA_PORT', '5433')}/hotel",
+        connect_args={"connect_timeout": 1},
+    )
     rooms = PostgresRoomCatalog(engine).all()
     email = EmailNotificationSender(send_seconds=float(os.getenv("HOTEL_EMAIL_SECONDS", "0")))
     notifications = QueuedNotificationSender(
@@ -107,37 +112,54 @@ def run_api() -> None:
     redis = Redis(host="localhost", port=int(os.getenv("HOTEL_REDIS_PORT", "6379")), decode_responses=True)
     redis.ping()  # stop here if Redis is not running
     cache = AvailabilityCache(RedisKeyValueStore(redis))
-    # Step 1 widens the gap between the check and the save, so the race happens every run.
+    # P09 Step 1 widens the gap between the check and the save, so the race happens every run.
     slow_step = float(os.getenv("HOTEL_SLOW_STEP", "0"))
+    # P12: how long a guest's own reads stay on the primary after she writes. It must be far longer
+    # than the lag you measured in Step 2; HOTEL_READ_YOUR_WRITES_SECONDS changes it.
+    own_writes = ReadYourWrites(
+        lambda: datetime.now(timezone.utc),
+        timedelta(seconds=float(os.getenv("HOTEL_READ_YOUR_WRITES_SECONDS", "5"))),
+    )
 
-    @contextmanager
-    def unit_of_work():
-        # One request: a fresh store and idempotency store over the SAME session/transaction.
+    def unit_of_work(work: Callable[[BookingService, IdempotencyStore], Response]) -> Response:
+        # One request: a fresh store over its own session, counted for GET /stats; save what changed
+        # at the end. P11 makes it one transaction, shared by the reservations and the idempotency
+        # keys, and commits only when the request succeeded - so a refused booking leaves no key
+        # behind, and a crash midway leaves neither the key nor the booking.
         with Session(engine) as session:
+            transaction = session.begin()
             store = PostgresReservationStore(session, rooms)
             keys = PostgresIdempotencyStore(session)
-            yield BookingService(rooms, CountingReservationStore(store, stats), notifications, slow_step_seconds=slow_step), keys
+            answer = work(
+                BookingService(rooms, CountingReservationStore(store, stats), notifications, slow_step_seconds=slow_step),
+                keys,
+            )
             store.save_changes()
+            if 200 <= answer.status_code < 300:
+                transaction.commit()
+            else:
+                transaction.rollback()
+            return answer
 
-    def reads(wanted: ReadFrom, work):
-        target_engine = engine if wanted == ReadFrom.PRIMARY else replica_engine
-        try:
-            with Session(target_engine) as session:
-                store = PostgresReservationStore(session, rooms)
-                return ReadAnswer(work(BookingService(rooms, CountingReservationStore(store, stats), notifications)), wanted)
-        except Exception:
-            if wanted == ReadFrom.PRIMARY:
-                raise
-            with Session(engine) as session:
-                store = PostgresReservationStore(session, rooms)
-                return ReadAnswer(
-                    work(BookingService(rooms, CountingReservationStore(store, stats), notifications)),
-                    ReadFrom.PRIMARY,
-                )
+    def read_on(database: Engine, work: Callable[[BookingService], object]) -> object:
+        # Closing the session ends the read's implicit transaction without saving anything.
+        with Session(database) as session:
+            store = PostgresReservationStore(session, rooms)
+            return work(BookingService(rooms, CountingReservationStore(store, stats), notifications))
 
-    own_writes = ReadYourWrites(lambda: datetime.now(timezone.utc), timedelta(seconds=5))
+    def reads(wanted: ReadFrom, work: Callable[[BookingService], object]) -> ReadAnswer:
+        # P12: one read, on the database the API asked for. No transaction is committed and nothing is
+        # saved: a read changes nothing. If the replica fails to answer - stopped, restarting,
+        # refusing connections - the read is asked again on the primary, which always has the answer,
+        # and Hotel-Read-From says so.
+        if wanted == ReadFrom.REPLICA:
+            try:
+                return ReadAnswer(read_on(replica, work), ReadFrom.REPLICA)
+            except OperationalError as error:
+                print(f"The replica did not answer ({' '.join(str(error.orig).split())}); reading from the primary.")
+        return ReadAnswer(read_on(engine, work), ReadFrom.PRIMARY)
 
-    # Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
+    # P09 Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
     try:
         uvicorn.run(
             create_app(rooms, unit_of_work, stats, cache, notifications.counts, reads, own_writes),

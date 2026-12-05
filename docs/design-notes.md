@@ -33,8 +33,39 @@ In P03, `BookingService` violated:
 
 ## Proof
 - `python3 -m unittest -v` runs 8 tests (6 locking P03 behaviour + R6 failed confirmation + SMS without changing `BookingService`) — all pass.
-- `python3 main.py` prints the exact 9 demo lines from P03.
+- `python3 main.py --demo` prints the exact 9 demo lines from P03.
 - `python3 main.py --race` still shows the double booking (concurrency is fixed in P09).
+
+---
+
+# P06 design notes
+
+## Before
+- Tests: 8 green behaviour tests (`test_booking_service.py`).
+- Demo: prints the 9 expected booking/search/cancel lines.
+- Race: still double-books R7 (`Confirmed reservations for R7 on 12-14 Nov: 2`).
+
+## Modules
+- Split `hotel_booking` into four bounded-context packages matching `docs/contexts.md`:
+  - `hotel_booking.rooms` (public: `Room`, `RoomCatalog`; internal: `InMemoryRoomCatalog`)
+  - `hotel_booking.reservations` (public: `BookingService`, `BookingResult`, `Reservation`, `DateRange`, `Guest`, `ReservationStatus`, `ReservationStore`; internal: `InMemoryReservationStore`)
+  - `hotel_booking.payments` (public: `PaymentService`, `PaymentStatus`; internal: `SimulatedPaymentService`)
+  - `hotel_booking.notifications` (public: `Confirmation`, `NotificationSender`; internal: `EmailNotificationSender`, `SmsNotificationSender`)
+- `main.py` is the only application file that imports `.internal` modules.
+
+## Architecture rules
+- Enforced via `pyproject.toml` (`import-linter`) and `test_architecture.py`:
+  1. `reservations` uses only public contracts of other modules (never `.internal`).
+  2. `rooms` depends on no other module.
+  3. `payments` and `notifications` never depend on `reservations`.
+
+## Broken on purpose
+- Importing `EmailNotificationSender` from `hotel_booking.notifications.internal` inside `hotel_booking/reservations/booking.py` immediately failed the first border check (`reservations` importing `notifications.internal`); reverted afterwards.
+
+## After
+- Tests: 11 green checks (8 behaviour tests + 3 architecture border checks).
+- Demo: identical 9 lines as Before.
+- Race: identical double-booking behaviour (addressed in P09).
 
 ---
 
