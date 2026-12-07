@@ -134,3 +134,16 @@ In P03, `BookingService` violated:
 - Added `hotel_booking/api_reads.py` (`ReadFrom`, `ReadAnswer`, `ReadYourWrites`) using the `hotel-wrote-at` cookie with a 5-second read-your-writes window.
 - `GET /rooms/availability` (on cache miss) and `GET /reservations/{id}` route to `primary` within 5 s of a write and to `replica` otherwise (falling back to `primary` if the replica is unreachable), reporting `Hotel-Read-From`.
 - 30 green checks (26 from P11 + 4 P12 read-replica tests).
+
+---
+
+# P12b design notes
+
+## Two-phase commit across two databases
+- Added a separate `payments` PostgreSQL service (`db/payments.sql`: `accounts`, `payments`) and enabled `max_prepared_transactions=10` on `db`, `replica`, and `payments`.
+- Added the coordinator decision log table `decisions` to `db/init.sql`.
+- Extended `PaymentStatus` with `UNAVAILABLE` and `PaymentService.take_deposit` with `guest_email`; replaced `SimulatedPaymentService` with `InMemoryPaymentService` and `PostgresPaymentService`.
+- `BookingService.reserve` charges `120 EUR * stay.nights()` before saving; `hotel_booking/api.py` maps `DepositDeclined` to `402` and `PaymentsUnavailable` to `503 NotBooked` (`docs/openapi.yaml` bumped to `1.5.0`).
+- Added `hotel_booking/api_commit.py` (`TwoPhaseCommit`, `PostgresParticipant`, `PostgresDecisionLog`) wired into `main.py` with `HOTEL_CRASH_BETWEEN_PHASES=1` support.
+- Measured 2PC cost with `tools/commit_cost.py`: `0.8 ms` vs `1.4 ms` median (`+0.6 ms`, `docs/two-phase-cost.md`); traced crash-between-phases lock blocking (`blocked_by = {0}`) and manual recovery (`docs/two-databases.md`, `docs/adr-007-two-phase-commit.md`).
+- 34 green checks (31 unit/API/commit tests + 3 architecture border checks / `lint-imports` 3 kept, 0 broken).
