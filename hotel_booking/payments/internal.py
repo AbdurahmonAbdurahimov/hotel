@@ -1,19 +1,21 @@
+"""Internal implementations of CardCompany: in-memory for tests and PostgreSQL for the payments DB."""
 from __future__ import annotations
 
 import threading
+from collections.abc import Mapping
 from decimal import Decimal
 
-from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 
-from hotel_booking.payments import PaymentStatus
+from hotel_booking.payments import ChargeStatus, RefundStatus
 
-# SQLSTATE classes 08 (connection exception) and 57 (operator intervention / shutdown).
-UNREACHABLE_CLASSES = {"08", "57"}
+# PostgreSQL SQLSTATE classes meaning the server could not be reached or stopped answering.
+UNREACHABLE_CLASSES = ("08", "57")
+UNIQUE_VIOLATION = "23505"
 
-# P12b: the four guests' accounts, as db/payments.sql creates them in the payments database.
-STARTING_BALANCES = {
+# The same starting balances as db/payments.sql, for the in-memory tests and demos.
+STARTING_BALANCES: dict[str, Decimal] = {
     "maya@example.com": Decimal(500),
     "omar@example.com": Decimal(500),
     "nora@example.com": Decimal(500),
@@ -21,67 +23,204 @@ STARTING_BALANCES = {
 }
 
 
-class InMemoryPaymentService:
-    """The payments database in a dictionary, for the demo, the race and the tests.
+class RefundRefused(Exception):
+    """Raised inside a refund transaction when the card is closed so the transaction rolls back."""
 
-    It has no transactions, like InMemoryReservationStore: a deposit taken for a booking that the
-    store then refuses stays taken here. In PostgreSQL the unit of work rolls the two back together.
-    """
 
-    def __init__(self, balances: dict[str, Decimal]) -> None:
-        self.balances = dict(balances)
-        self.taken: dict[str, Decimal] = {}  # reservation id -> the deposit taken for it
+class InMemoryCardCompany:
+    """Thread-safe stand-in for the card company. Each request_id is applied at most once."""
+
+    def __init__(
+        self,
+        balances: Mapping[str, Decimal],
+        closed: set[str] | None = None,
+    ) -> None:
         self._lock = threading.Lock()
+        self.balances: dict[str, Decimal] = dict(balances)
+        self.closed: set[str] = set(closed or ())
+        self.charges: dict[str, tuple[str, Decimal]] = {}
+        self.calls: list[str] = []
+        self._charge_outcomes: dict[str, ChargeStatus] = {}
+        self._refund_outcomes: dict[str, RefundStatus] = {}
 
-    def take_deposit(self, reservation_id: str, guest_email: str, amount: Decimal) -> PaymentStatus:
+    def charge(
+        self,
+        request_id: str,
+        reservation_id: str,
+        guest_email: str,
+        amount: Decimal,
+    ) -> ChargeStatus:
         with self._lock:
-            balance = self.balances.get(guest_email)
-            if balance is None or balance < amount:
-                return PaymentStatus.DECLINED
-            self.balances[guest_email] = balance - amount
-            self.taken[reservation_id] = amount
-            return PaymentStatus.PAID
+            self.calls.append(f"charge {request_id}")
+            if request_id in self._charge_outcomes:
+                return self._charge_outcomes[request_id]
+            if guest_email in self.closed or self.balances.get(guest_email, Decimal(0)) < amount:
+                self._charge_outcomes[request_id] = ChargeStatus.DECLINED
+                return ChargeStatus.DECLINED
+            self.balances[guest_email] -= amount
+            self.charges[request_id] = (guest_email, amount)
+            self._charge_outcomes[request_id] = ChargeStatus.CHARGED
+            return ChargeStatus.CHARGED
+
+    def refund(
+        self,
+        request_id: str,
+        charge_request: str,
+        reservation_id: str,
+        guest_email: str,
+        amount: Decimal,
+    ) -> RefundStatus:
+        with self._lock:
+            self.calls.append(f"refund {request_id}")
+            if request_id in self._refund_outcomes:
+                return self._refund_outcomes[request_id]
+            if charge_request not in self.charges:
+                self._refund_outcomes[request_id] = RefundStatus.REFUNDED
+                return RefundStatus.REFUNDED
+            if guest_email in self.closed:
+                return RefundStatus.REFUSED
+            self.balances[guest_email] += amount
+            self._refund_outcomes[request_id] = RefundStatus.REFUNDED
+            return RefundStatus.REFUNDED
 
 
-class PostgresPaymentService:
-    """Takes deposits in the payments database, on the request's own session there.
+class PostgresCardCompany:
+    """Talks to the separate payments PostgreSQL database; every call is its own transaction."""
 
-    main.py creates one per request, as it does a PostgresReservationStore. Nothing here commits:
-    the unit of work decides that, for both databases together.
-    """
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
 
-    def __init__(self, session: Session) -> None:
-        self._session = session
-        # P12b: the reservation this request took a deposit for. The unit of work reads it to know
-        # that the request changed two databases, and names the two-phase commit after it.
-        self.taken_for: str | None = None
-
-    def take_deposit(self, reservation_id: str, guest_email: str, amount: Decimal) -> PaymentStatus:
+    def charge(
+        self,
+        request_id: str,
+        reservation_id: str,
+        guest_email: str,
+        amount: Decimal,
+    ) -> ChargeStatus:
         try:
-            # Only an account with enough money matches, so a guest who cannot pay changes nothing.
-            # The CHECK (balance >= 0) in db/payments.sql would refuse it too; this way it is an
-            # answer rather than an error.
-            taken = self._session.execute(
-                text(
-                    "UPDATE accounts SET balance = balance - :amount"
-                    " WHERE guest_email = :email AND balance >= :amount"
-                ),
-                {"amount": amount, "email": guest_email},
-            ).rowcount
-            if taken == 0:
-                return PaymentStatus.DECLINED
-            self._session.execute(
-                text("INSERT INTO payments (reservation_id, guest_email, amount) VALUES (:id, :email, :amount)"),
-                {"id": reservation_id, "email": guest_email, "amount": amount},
-            )
+            with self._engine.begin() as connection:
+                existing = connection.execute(
+                    text("SELECT kind FROM charges WHERE request_id = :request_id"),
+                    {"request_id": request_id},
+                ).first()
+                if existing is not None:
+                    return ChargeStatus.CHARGED if existing.kind == "charge" else ChargeStatus.DECLINED
+
+                updated = connection.execute(
+                    text(
+                        "UPDATE accounts SET balance = balance - :amount "
+                        "WHERE guest_email = :guest_email AND NOT closed AND balance >= :amount "
+                        "RETURNING balance"
+                    ),
+                    {"guest_email": guest_email, "amount": amount},
+                ).first()
+                if updated is None:
+                    connection.execute(
+                        text(
+                            "INSERT INTO charges (request_id, reservation_id, guest_email, kind, amount) "
+                            "VALUES (:request_id, :reservation_id, :guest_email, 'declined', 0)"
+                        ),
+                        {
+                            "request_id": request_id,
+                            "reservation_id": reservation_id,
+                            "guest_email": guest_email,
+                        },
+                    )
+                    return ChargeStatus.DECLINED
+
+                connection.execute(
+                    text(
+                        "INSERT INTO charges (request_id, reservation_id, guest_email, kind, amount) "
+                        "VALUES (:request_id, :reservation_id, :guest_email, 'charge', :amount)"
+                    ),
+                    {
+                        "request_id": request_id,
+                        "reservation_id": reservation_id,
+                        "guest_email": guest_email,
+                        "amount": amount,
+                    },
+                )
+                return ChargeStatus.CHARGED
+        except IntegrityError as error:
+            if getattr(error.orig, "sqlstate", None) == UNIQUE_VIOLATION:
+                return self.charge(request_id, reservation_id, guest_email, amount)
+            raise
         except OperationalError as error:
-            # The payments database is stopped or stopped answering: nothing is known about the
-            # money, so the booking must not go ahead. A connection that never got an answer has
-            # no SQLSTATE; classes 08 and 57 are the server saying the same. Anything else - a
-            # deadlock, say - is a real fault, and the request answers 500.
-            state = getattr(error.orig, "sqlstate", None)
-            if state is not None and state[:2] not in UNREACHABLE_CLASSES:
-                raise
-            return PaymentStatus.UNAVAILABLE
-        self.taken_for = reservation_id
-        return PaymentStatus.PAID
+            if _unreachable(error):
+                return ChargeStatus.UNAVAILABLE
+            raise
+
+    def refund(
+        self,
+        request_id: str,
+        charge_request: str,
+        reservation_id: str,
+        guest_email: str,
+        amount: Decimal,
+    ) -> RefundStatus:
+        try:
+            with self._engine.begin() as connection:
+                existing = connection.execute(
+                    text("SELECT kind FROM charges WHERE request_id = :request_id"),
+                    {"request_id": request_id},
+                ).first()
+                if existing is not None:
+                    return RefundStatus.REFUNDED
+
+                original = connection.execute(
+                    text("SELECT kind FROM charges WHERE request_id = :charge_request"),
+                    {"charge_request": charge_request},
+                ).first()
+                if original is None or original.kind != "charge":
+                    connection.execute(
+                        text(
+                            "INSERT INTO charges (request_id, reservation_id, guest_email, kind, amount) "
+                            "VALUES (:request_id, :reservation_id, :guest_email, 'void', 0)"
+                        ),
+                        {
+                            "request_id": request_id,
+                            "reservation_id": reservation_id,
+                            "guest_email": guest_email,
+                        },
+                    )
+                    return RefundStatus.REFUNDED
+
+                updated = connection.execute(
+                    text(
+                        "UPDATE accounts SET balance = balance + :amount "
+                        "WHERE guest_email = :guest_email AND NOT closed "
+                        "RETURNING balance"
+                    ),
+                    {"guest_email": guest_email, "amount": amount},
+                ).first()
+                if updated is None:
+                    raise RefundRefused(f"refund {request_id} refused: the card is closed")
+
+                connection.execute(
+                    text(
+                        "INSERT INTO charges (request_id, reservation_id, guest_email, kind, amount) "
+                        "VALUES (:request_id, :reservation_id, :guest_email, 'refund', :amount)"
+                    ),
+                    {
+                        "request_id": request_id,
+                        "reservation_id": reservation_id,
+                        "guest_email": guest_email,
+                        "amount": amount,
+                    },
+                )
+                return RefundStatus.REFUNDED
+        except RefundRefused:
+            return RefundStatus.REFUSED
+        except IntegrityError as error:
+            if getattr(error.orig, "sqlstate", None) == UNIQUE_VIOLATION:
+                return self.refund(request_id, charge_request, reservation_id, guest_email, amount)
+            raise
+        except OperationalError as error:
+            if _unreachable(error):
+                return RefundStatus.UNAVAILABLE
+            raise
+
+
+def _unreachable(error: OperationalError) -> bool:
+    sqlstate = getattr(error.orig, "sqlstate", None)
+    return sqlstate is None or str(sqlstate)[:2] in UNREACHABLE_CLASSES

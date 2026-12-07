@@ -1,4 +1,4 @@
-"""Payments: deposits and whether they were paid. Public contract: PaymentStatus and PaymentService."""
+"""Payments: charging and refunding a guest's deposit through a card company we do not control."""
 from __future__ import annotations
 
 from decimal import Decimal
@@ -6,22 +6,37 @@ from enum import Enum
 from typing import Protocol
 
 
-class PaymentStatus(Enum):
-    PAID = "Paid"
+class ChargeStatus(Enum):
+    CHARGED = "Charged"
     DECLINED = "Declined"
-    # P12b: the payments database did not answer, so nothing is known about the money.
     UNAVAILABLE = "Unavailable"
 
 
-class PaymentService(Protocol):
-    """P12b: a booking takes its deposit through it."""
-
-    def take_deposit(self, reservation_id: str, guest_email: str, amount: Decimal) -> PaymentStatus:
-        """Takes the deposit for one reservation from the guest's account.
-
-        Declined when the guest has no account or not enough money in it; nothing is taken then.
-        """
-        ...
+class RefundStatus(Enum):
+    REFUNDED = "Refunded"
+    REFUSED = "Refused"
+    UNAVAILABLE = "Unavailable"
 
 
-__all__ = ["PaymentStatus", "PaymentService"]
+class CardCompany(Protocol):
+    """Public contract for taking and returning a deposit. Every call is idempotent by request_id."""
+
+    def charge(
+        self,
+        request_id: str,
+        reservation_id: str,
+        guest_email: str,
+        amount: Decimal,
+    ) -> ChargeStatus: ...
+
+    def refund(
+        self,
+        request_id: str,
+        charge_request: str,
+        reservation_id: str,
+        guest_email: str,
+        amount: Decimal,
+    ) -> RefundStatus: ...
+
+
+__all__ = ["CardCompany", "ChargeStatus", "RefundStatus"]

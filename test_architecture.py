@@ -42,6 +42,9 @@ class ArchitectureBorderTests(unittest.TestCase):
             "hotel_booking.rooms.internal",
             "hotel_booking.payments.internal",
             "hotel_booking.notifications.internal",
+            "hotel_booking.notifications.outbox",
+            "hotel_booking.notifications.broker",
+            "hotel_booking.notifications.email_service",
         )
         violations = [
             f"{file} imports {mod}"

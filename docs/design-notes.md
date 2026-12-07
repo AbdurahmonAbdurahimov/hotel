@@ -147,3 +147,23 @@ In P03, `BookingService` violated:
 - Added `hotel_booking/api_commit.py` (`TwoPhaseCommit`, `PostgresParticipant`, `PostgresDecisionLog`) wired into `main.py` with `HOTEL_CRASH_BETWEEN_PHASES=1` support.
 - Measured 2PC cost with `tools/commit_cost.py`: `0.8 ms` vs `1.4 ms` median (`+0.6 ms`, `docs/two-phase-cost.md`); traced crash-between-phases lock blocking (`blocked_by = {0}`) and manual recovery (`docs/two-databases.md`, `docs/adr-007-two-phase-commit.md`).
 - 34 green checks (31 unit/API/commit tests + 3 architecture border checks / `lint-imports` 3 kept, 0 broken).
+
+---
+
+# P12c design notes
+
+## Outbox, saga, and version vectors
+- **Transactional outbox (`hotel_booking/notifications/outbox.py`, `broker.py`, `email_service.py`):**
+  - Replaced the in-memory `QueuedNotificationSender` in `main.py` with `OutboxNotificationSender`, which inserts a `BookingConfirmed` row into `outbox` inside the same database transaction that confirms the reservation (no `try/except`).
+  - Added a durable Redis Stream `broker` (`redis:8`, port `6380`, `--appendonly yes --appendfsync always`), `OutboxRelay` (`FOR UPDATE SKIP LOCKED`, `HOTEL_CRASH_BEFORE_MARK=1`), and idempotent `EmailService` backed by `emails(note_id PRIMARY KEY)`.
+  - Verified broker outage recovery and crash-before-mark redelivery (`XLEN notes = 3`, `XPENDING = 0`, 2 unique rows in `emails`) in `docs/outbox-trace.md`.
+- **Booking saga (`hotel_booking/api_saga.py`, `CardCompany`, `FrontDesk`):**
+  - Removed P12b two-phase commit (`api_commit.py`, `test_commit.py`, `tools/commit_cost.py`, `decisions` table).
+  - Split booking into `Pending` hold (`reservations_no_overlap` covers `Pending` and `Confirmed`), external idempotent `CardCompany.charge`/`refund` (`c-<id>` / `r-<id>`), and local `confirm`/`release` driven by `saga_runs`.
+  - Verified `HOTEL_CRASH_AFTER_CHARGE=1` startup recovery (`Recovery: R103 was room_reserved, now stuck.`), `Pending` exclusion constraint protection, idempotent charge replay (no double charge), and the operator in-tray query in `docs/saga-trace.md`.
+- **Version vectors (`hotel_booking/reservations/versions.py`, `PUT /reservations/{id}/special-request`):**
+  - Added `special_request`, `version` (`jsonb`), and `clashes` table; `compare` and `advance` distinguish `VersionStale` (409) from `EditClash` (409, keeps saved request and records the competing edit in `clashes`).
+  - Bumped `docs/openapi.yaml` to `1.6.0` and documented Step 5 in `docs/clash-report.md`.
+- **Which job would move inside one database if the hotel could keep its own money:**
+  - **The booking and its deposit.** Today it needs a saga only because the guest's card lives at an external card company we do not control. If the hotel held guest account balances in its own database, taking the deposit and confirming the reservation would belong in a single local ACID transaction — avoiding both 2PC's blocking window and a saga's intermediate states and compensation failures.
+- **Verification:** 48 unit/API/outbox/saga/version/architecture tests OK (`python -m unittest`), `lint-imports` 3 contracts kept, 0 broken, and ADR-008 (`docs/adr-008-sagas-and-one-database.md`, superseding ADR-007).

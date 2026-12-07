@@ -14,3 +14,9 @@ class RoomCatalog(Protocol):
     """Rooms' public contract: which rooms the hotel sells. From P07 they come from a database."""
 
     def all(self) -> list[Room]: ...
+
+
+class FrontDesk(Protocol):
+    """Rooms' public contract: whether a room is currently in service and can be sold."""
+
+    def in_service(self, room: Room) -> bool: ...

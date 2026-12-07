@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Hotel booking API
-  version: 1.5.0
-  description: Search free rooms, book a room, view a reservation and cancel a reservation.
+  version: 1.6.0
+  description: Search free rooms, book a room, view a reservation, edit a special request and cancel a reservation.
 servers:
   - url: http://localhost:5080
 paths:
@@ -59,7 +59,7 @@ paths:
           required: false
           schema: { type: string }
           example: k-7f3a
-          description: Made by the client once per booking intention and sent unchanged on every attempt. A repeat with the same key and the same body answers the first 201 again and books nothing; without the header the endpoint behaves as before.
+          description: Made by the client once per booking intention and sent unchanged on every attempt. A repeat with the same key and the same body answers the first 201 again (or 409 BookingInProgress while the saga is still running) and books nothing twice; without the header the endpoint behaves as before.
       requestBody:
         required: true
         content:
@@ -82,21 +82,27 @@ paths:
           description: InvalidRequest when the body is not JSON (or not sent as application/json) or a field is missing, empty or not text; InvalidDates when a date is not a date such as 2026-11-12 or checkOut is not after checkIn; UnknownRoom when the hotel has no such room.
         "402":
           $ref: "#/components/responses/Problem"
-          description: DepositDeclined when the guest's account cannot pay the deposit, 120 EUR a night. Nothing is booked and nothing is taken.
+          description: DepositDeclined when the guest's card cannot pay the deposit, 120 EUR a night. The hold is released and nothing is charged.
         "409":
-          $ref: "#/components/responses/Problem"
-          description: Unavailable when the room is booked for at least one night of the stay.
+          description: Unavailable when the room is held or booked for at least one night of the stay; RoomWithdrawn when the room was taken out of service before confirmation (a refund is issued); BookingInProgress when a retry with the same Idempotency-Key arrives while the saga is still running (includes Retry-After).
+          headers:
+            Retry-After:
+              description: Present on BookingInProgress; seconds to wait before retrying with the same Idempotency-Key.
+              schema: { type: integer, example: 1 }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "422":
           $ref: "#/components/responses/Problem"
           description: IdempotencyKeyReused when the Idempotency-Key was already used for a different request.
         "503":
           $ref: "#/components/responses/Problem"
-          description: NotBooked when the payments database did not answer, or the two databases could not both promise to commit. Nothing is booked and nothing is taken; the same request can be sent again.
+          description: DepositUnconfirmed when the card company did not answer. The hold is released and compensation ensures any uncertain charge is voided or refunded.
   /reservations/{id}:
     get:
       operationId: getReservation
       summary: One reservation, as the guest's booking page shows it
-      description: Answered by the replica, which may be a moment behind the primary. For 5 seconds after the same client booked or cancelled (the hotel-wrote-at cookie) it is answered by the primary, so a guest always sees her own change. A cancelled reservation answers 200 with status Cancelled here, while DELETE answers it with 404.
+      description: Answered by the replica, which may be a moment behind the primary. For 5 seconds after the same client booked, edited, or cancelled (the hotel-wrote-at cookie) it is answered by the primary, so a guest always sees her own change. A cancelled reservation answers 200 with status Cancelled here, while DELETE answers it with 404.
       parameters:
         - name: id
           in: path
@@ -105,7 +111,7 @@ paths:
           example: R101
       responses:
         "200":
-          description: The reservation, Confirmed or Cancelled.
+          description: The reservation, Pending, Confirmed, or Cancelled, including its special request and version vector.
           headers:
             Hotel-Read-From:
               description: The database that answered, primary or replica. Diagnostic, for watching the replica in the lab; it may change, so do not build on it.
@@ -113,7 +119,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReservationDetails" }
-              example: { id: R101, room: R7, checkIn: "2026-11-12", checkOut: "2026-11-14", status: Confirmed }
+              example: { id: R101, room: R7, checkIn: "2026-11-12", checkOut: "2026-11-14", status: Confirmed, specialRequest: "late checkout", version: { A: 1 } }
         "404":
           $ref: "#/components/responses/Problem"
           description: NotFound when the database that answered has no reservation with this id. A replica that is behind answers this for a booking made a moment ago.
@@ -136,18 +142,54 @@ paths:
         "404":
           $ref: "#/components/responses/Problem"
           description: NotFound when there is no confirmed reservation with this id.
+  /reservations/{id}/special-request:
+    put:
+      operationId: editSpecialRequest
+      summary: Set or clear the special request on a confirmed reservation, guarded by a version vector
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          example: R101
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SpecialRequestUpdate" }
+            example: { specialRequest: "late checkout", basedOn: {} }
+      responses:
+        "200":
+          description: Saved. The version vector has been advanced for this machine.
+          headers:
+            Set-Cookie:
+              description: hotel-wrote-at, for 5 seconds.
+              schema: { type: string, example: "hotel-wrote-at=1795759482546; max-age=5; path=/; samesite=lax; httponly" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpecialRequestResult" }
+              example: { id: R101, specialRequest: "late checkout", version: { A: 1 } }
+        "400":
+          $ref: "#/components/responses/Problem"
+          description: InvalidRequest when specialRequest is empty or longer than 200 characters, or basedOn is not a map of non-empty machine names to non-negative integers.
+        "404":
+          $ref: "#/components/responses/Problem"
+          description: NotFound when there is no confirmed reservation with this id.
+        "409":
+          $ref: "#/components/responses/Problem"
+          description: VersionStale when the edit was based on an older version; EditClash when two edits were concurrent and the conflicting edit was recorded in clashes without overwriting the saved request.
   /stats:
     get:
       operationId: getStats
-      summary: What the searches and background notifications cost since the app started
-      description: Counters for measuring the search and the notification queue. They start at 0 when the app starts and count this running app only (each instance has its own). databaseQueries counts every question the reservation store sends to PostgreSQL.
+      summary: What the searches cost since the app started
+      description: Counters for measuring the search cache. The four notification queue counters remain 0 now that confirmations are delivered through the transactional outbox and Redis stream broker.
       responses:
         "200":
           description: The search and notification counters.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Stats" }
-              example: { searches: 1000, databaseQueries: 2000, cacheHits: 0, cacheMisses: 0, notificationsAccepted: 10, notificationsRejected: 0, notificationsCompleted: 10, notificationsQueued: 0 }
+              example: { searches: 1000, databaseQueries: 2000, cacheHits: 0, cacheMisses: 0, notificationsAccepted: 0, notificationsRejected: 0, notificationsCompleted: 0, notificationsQueued: 0 }
 components:
   schemas:
     Room:
@@ -185,22 +227,55 @@ components:
         id: { type: string, example: R101 }
         status: { type: string, enum: [Confirmed] }
         notificationFailed: { type: boolean }
+    VersionVector:
+      type: object
+      additionalProperties:
+        type: integer
+        minimum: 0
+      example: { A: 1 }
     ReservationDetails:
       type: object
-      required: [id, room, checkIn, checkOut, status]
+      required: [id, room, checkIn, checkOut, status, specialRequest, version]
       properties:
         id: { type: string, example: R101 }
         room: { type: string, example: R7 }
         checkIn: { type: string, format: date, example: "2026-11-12" }
         checkOut: { type: string, format: date, example: "2026-11-14" }
-        status: { type: string, enum: [Confirmed, Cancelled] }
+        status: { type: string, enum: [Pending, Confirmed, Cancelled] }
+        specialRequest: { type: [string, "null"], minLength: 1, maxLength: 200, example: "late checkout" }
+        version: { $ref: "#/components/schemas/VersionVector" }
+    SpecialRequestUpdate:
+      type: object
+      required: [specialRequest, basedOn]
+      properties:
+        specialRequest: { type: [string, "null"], minLength: 1, maxLength: 200 }
+        basedOn: { $ref: "#/components/schemas/VersionVector" }
+    SpecialRequestResult:
+      type: object
+      required: [id, specialRequest, version]
+      properties:
+        id: { type: string, example: R101 }
+        specialRequest: { type: [string, "null"], minLength: 1, maxLength: 200 }
+        version: { $ref: "#/components/schemas/VersionVector" }
     Problem:
       type: object
       required: [title, status, detail]
       properties:
         title:
           type: string
-          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, IdempotencyKeyReused, DepositDeclined, NotBooked]
+          enum:
+            - Unavailable
+            - InvalidDates
+            - UnknownRoom
+            - InvalidRequest
+            - NotFound
+            - IdempotencyKeyReused
+            - DepositDeclined
+            - RoomWithdrawn
+            - DepositUnconfirmed
+            - BookingInProgress
+            - VersionStale
+            - EditClash
           description: The error's name. Clients compare this value; detail is for people. New titles can be added in a later version, so treat a title you do not know as a generic error for its status code.
         status: { type: integer }
         detail: { type: string }
@@ -212,10 +287,10 @@ components:
         databaseQueries: { type: integer, minimum: 0, description: Questions the reservation store sent to PostgreSQL. }
         cacheHits: { type: integer, minimum: 0, description: Searches answered from a copy in Redis. }
         cacheMisses: { type: integer, minimum: 0, description: Searches that found no copy and asked PostgreSQL. }
-        notificationsAccepted: { type: integer, minimum: 0, description: Confirmation emails the queue took. }
-        notificationsRejected: { type: integer, minimum: 0, description: Confirmation emails refused because the queue was full. The booking still succeeded. }
-        notificationsCompleted: { type: integer, minimum: 0, description: Confirmation emails the worker has finished sending. }
-        notificationsQueued: { type: integer, minimum: 0, description: Confirmation emails waiting right now. }
+        notificationsAccepted: { type: integer, minimum: 0, description: Legacy in-memory queue counter (0 when using the outbox). }
+        notificationsRejected: { type: integer, minimum: 0, description: Legacy in-memory queue counter (0 when using the outbox). }
+        notificationsCompleted: { type: integer, minimum: 0, description: Legacy in-memory queue counter (0 when using the outbox). }
+        notificationsQueued: { type: integer, minimum: 0, description: Legacy in-memory queue counter (0 when using the outbox). }
   responses:
     Problem:
       description: What went wrong, as problem details (RFC 9457).

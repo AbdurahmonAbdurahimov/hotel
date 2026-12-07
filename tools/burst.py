@@ -5,11 +5,12 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 
-BASE = "http://localhost:5080"
+BASE = f"http://localhost:{os.getenv('HOTEL_PORT', '5080')}"
 BURST = 30
 
 

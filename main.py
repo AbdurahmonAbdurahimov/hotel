@@ -1,8 +1,8 @@
-"""P12 - Hotel booking: read replica, read-your-writes, idempotent retries, and bounded queue.
+"""P12c - Hotel booking: outbox, booking saga, and version vectors.
 
   python main.py             the HTTP API on http://localhost:5080 (HOTEL_PORT changes the port)
-  python main.py --demo      the P06 demo, on a list in memory
-  python main.py --race      the P06 race, on a list in memory
+  python main.py --demo      the in-memory booking demo
+  python main.py --race      the in-memory race demo
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TypeVar
 
 import uvicorn
 from fastapi.responses import Response
@@ -20,20 +20,30 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from hotel_booking.api import CountingReservationStore, Stats, create_app, problem
+from hotel_booking.api import CountingReservationStore, Stats, create_app
 from hotel_booking.api_cache import AvailabilityCache, RedisKeyValueStore
-from hotel_booking.api_commit import Outcome, PostgresDecisionLog, PostgresParticipant, TwoPhaseCommit
 from hotel_booking.api_reads import ReadAnswer, ReadFrom, ReadYourWrites
-from hotel_booking.notifications.internal import EmailNotificationSender, QueuedNotificationSender
-from hotel_booking.payments.internal import InMemoryPaymentService, PostgresPaymentService, STARTING_BALANCES
-from hotel_booking.reservations import BookingResult, BookingService, DateRange, Guest, IdempotencyStore
+from hotel_booking.api_saga import BookingSaga, HotelWork, InMemorySagaLog, PostgresSagaLog, SagaAnswer
+from hotel_booking.notifications import NotificationCounts
+from hotel_booking.notifications.broker import RedisStreamBroker
+from hotel_booking.notifications.email_service import EmailService
+from hotel_booking.notifications.internal import EmailNotificationSender
+from hotel_booking.notifications.outbox import OutboxNotificationSender, OutboxRelay
+from hotel_booking.payments.internal import InMemoryCardCompany, PostgresCardCompany, STARTING_BALANCES
+from hotel_booking.reservations import BookingService, DateRange, Guest, IdempotencyStore
 from hotel_booking.reservations.internal import (
+    InMemoryIdempotencyStore,
     InMemoryReservationStore,
     PostgresIdempotencyStore,
     PostgresReservationStore,
 )
 from hotel_booking.rooms import Room
-from hotel_booking.rooms.internal import InMemoryRoomCatalog, PostgresRoomCatalog
+from hotel_booking.rooms.internal import (
+    InMemoryFrontDesk,
+    InMemoryRoomCatalog,
+    PostgresFrontDesk,
+    PostgresRoomCatalog,
+)
 
 R7 = Room("R7", "Standard")
 R8 = Room("R8", "Deluxe")
@@ -43,6 +53,7 @@ NORA = Guest("Nora", "nora@example.com")
 
 # The wiring: the only app code that imports the internal modules.
 CATALOG = InMemoryRoomCatalog([R7, R8])
+T = TypeVar("T")
 
 
 def nov(check_in: int, check_out: int) -> DateRange:
@@ -53,16 +64,35 @@ def names(rooms: list[Room]) -> str:
     return ", ".join(room.number for room in rooms)
 
 
-def run_demo() -> None:
+def _in_memory_saga(slow_step_seconds: float = 0):
     store = InMemoryReservationStore()
+    keys = InMemoryIdempotencyStore()
+    runs = InMemorySagaLog()
+    front_desk = InMemoryFrontDesk()
     email = EmailNotificationSender()
-    service = BookingService(CATALOG.all(), store, InMemoryPaymentService(STARTING_BALANCES), email)
+    card = InMemoryCardCompany(STARTING_BALANCES)
+    service = BookingService(CATALOG.all(), store, front_desk, email, slow_step_seconds=slow_step_seconds)
+    work = HotelWork(service, keys, runs)
+    saga = BookingSaga(lambda step: step(work), card)
+    return saga, service, store, email
+
+
+def _describe_answer(answer: SagaAnswer) -> str:
+    if answer.refused:
+        return answer.refused
+    if answer.outcome is not None:
+        return f"{answer.outcome.value} {answer.reservation_id}"
+    return "InProgress"
+
+
+def run_demo() -> None:
+    saga, service, _, email = _in_memory_saga()
 
     print(f"Free rooms 12-14 Nov: {names(service.find_free_rooms(nov(12, 14)))}")
-    print(f"Maya books R7 12-14 Nov: {service.reserve(MAYA, R7, nov(12, 14))}")
-    print(f"Omar books R7 13-15 Nov: {service.reserve(OMAR, R7, nov(13, 15))}")
-    print(f"Nora books R7 14-16 Nov: {service.reserve(NORA, R7, nov(14, 16))}")
-    print(f"Omar books R8 15-15 Nov: {service.reserve(OMAR, R8, nov(15, 15))}")
+    print(f"Maya books R7 12-14 Nov: {_describe_answer(saga.book(MAYA, R7, nov(12, 14)))}")
+    print(f"Omar books R7 13-15 Nov: {_describe_answer(saga.book(OMAR, R7, nov(13, 15)))}")
+    print(f"Nora books R7 14-16 Nov: {_describe_answer(saga.book(NORA, R7, nov(14, 16)))}")
+    print(f"Omar books R8 15-15 Nov: {_describe_answer(saga.book(OMAR, R8, nov(15, 15)))}")
     print(f"Free rooms 12-14 Nov: {names(service.find_free_rooms(nov(12, 14)))}")
     print(f"Maya cancels R101: {service.cancel('R101')}")
     print(f"Free rooms 12-14 Nov: {names(service.find_free_rooms(nov(12, 14)))}")
@@ -70,33 +100,28 @@ def run_demo() -> None:
 
 
 def run_race() -> None:
-    store = InMemoryReservationStore()
-    # Each request now spends half a second between checking and saving.
-    service = BookingService(
-        CATALOG.all(),
-        store,
-        InMemoryPaymentService(STARTING_BALANCES),
-        EmailNotificationSender(),
-        slow_step_seconds=0.5,
-    )
+    saga, _, store, _ = _in_memory_saga(slow_step_seconds=0.5)
     stay = nov(12, 14)
-    results: dict[str, BookingResult] = {}
+    results: dict[str, SagaAnswer] = {}
 
     print("Maya and Omar both book R7 for 12-14 Nov at the same moment...")
-    maya_request = threading.Thread(target=lambda: results.update(Maya=service.reserve(MAYA, R7, stay)))
-    omar_request = threading.Thread(target=lambda: results.update(Omar=service.reserve(OMAR, R7, stay)))
+    maya_request = threading.Thread(target=lambda: results.update(Maya=saga.book(MAYA, R7, stay)))
+    omar_request = threading.Thread(target=lambda: results.update(Omar=saga.book(OMAR, R7, stay)))
     maya_request.start()
     time.sleep(0.1)  # Omar clicks a moment after Maya
     omar_request.start()
     maya_request.join()
     omar_request.join()
 
-    print(f"Maya: {results['Maya']}")
-    print(f"Omar: {results['Omar']}")
+    print(f"Maya: {_describe_answer(results['Maya'])}")
+    print(f"Omar: {_describe_answer(results['Omar'])}")
     confirmed = store.count_confirmed(R7, stay)
     print(f"Confirmed reservations for R7 on 12-14 Nov: {confirmed}")
-    print("Double booking! Both requests checked before either one saved."
-          if confirmed > 1 else "Only one guest has R7.")
+    print(
+        "Double booking! Both requests checked before either one saved."
+        if confirmed > 1
+        else "Only one guest has R7."
+    )
 
 
 def _load_dotenv() -> None:
@@ -113,142 +138,159 @@ def _load_dotenv() -> None:
 
 def run_api() -> None:
     from redis import Redis
+    from redis.backoff import NoBackoff
+    from redis.exceptions import RedisError
+    from redis.retry import Retry
 
     _load_dotenv()
 
-    # The wiring for the web app: PostgreSQL, its replica, the payments database, and Redis from
-    # docker-compose.yml (HOTEL_DB_PORT, HOTEL_REPLICA_PORT, HOTEL_PAYMENTS_PORT, HOTEL_REDIS_PORT).
-    engine = create_engine(f"postgresql+psycopg://hotel:hotel@localhost:{os.getenv('HOTEL_DB_PORT', '5432')}/hotel")
-    # P12: the same tables on the replica, through a second engine: one engine is one database.
+    # The wiring for the web app: PostgreSQL, its replica, the card company database, the cache,
+    # and the Redis stream broker from docker-compose.yml.
+    engine = create_engine(
+        f"postgresql+psycopg://hotel:hotel@localhost:{os.getenv('HOTEL_DB_PORT', '5432')}/hotel",
+        pool_pre_ping=True,
+    )
     replica = create_engine(
         f"postgresql+psycopg://hotel:hotel@localhost:{os.getenv('HOTEL_REPLICA_PORT', '5433')}/hotel",
         connect_args={"connect_timeout": 1},
     )
-    # P12b: the payments database, a second PostgreSQL that commits on its own. A stopped one must
-    # answer at once, so a booking is refused in two seconds rather than hanging. pool_pre_ping
-    # checks a pooled connection before using it, so a payments database that was stopped and started
-    # again - as Step 3 does - is simply connected to afresh.
     payments_url = f"postgresql+psycopg://hotel:hotel@localhost:{os.getenv('HOTEL_PAYMENTS_PORT', '5434')}/payments"
     payments = create_engine(payments_url, pool_pre_ping=True, connect_args={"connect_timeout": 2})
-    # P12b: the coordinator's own small pools, one per database. COMMIT PREPARED and the decision
-    # never wait for a connection a request is holding, and nothing connects until it is needed.
-    hotel_commits = create_engine(engine.url, pool_size=2, max_overflow=0, pool_pre_ping=True)
-    payments_commits = create_engine(
-        payments_url,
-        pool_size=2,
-        max_overflow=0,
-        pool_pre_ping=True,
-        connect_args={"connect_timeout": 2},
-    )
 
-    def between_phases(transaction: str) -> None:
-        # Step 5: the coordinator dies after the decision is written and before anybody is told.
-        # os._exit stops the process at once, the way a crash does: nothing unwinds, nothing is sent.
-        if os.getenv("HOTEL_CRASH_BETWEEN_PHASES") == "1":
-            print(
-                f"HOTEL_CRASH_BETWEEN_PHASES: booking-{transaction} and payment-{transaction} are prepared "
-                "and the decision is written; stopping before either database is told.",
-                flush=True,
-            )
-            os._exit(1)
-
-    coordinator = TwoPhaseCommit(PostgresDecisionLog(hotel_commits), between_phases)
     rooms = PostgresRoomCatalog(engine).all()
     email = EmailNotificationSender(send_seconds=float(os.getenv("HOTEL_EMAIL_SECONDS", "0")))
-    notifications = QueuedNotificationSender(
-        email,
-        capacity=int(os.getenv("HOTEL_QUEUE_CAPACITY", "10")),
-        workers=int(os.getenv("HOTEL_WORKERS", "1")),
-    )
     stats = Stats()
     redis = Redis(host="localhost", port=int(os.getenv("HOTEL_REDIS_PORT", "6379")), decode_responses=True)
-    redis.ping()  # stop here if Redis is not running
+    redis.ping()  # stop here if Redis cache is not running
     cache = AvailabilityCache(RedisKeyValueStore(redis))
-    # P09 Step 1 widens the gap between the check and the save, so the race happens every run.
     slow_step = float(os.getenv("HOTEL_SLOW_STEP", "0"))
-    # P12: how long a guest's own reads stay on the primary after she writes. It must be far longer
-    # than the lag you measured in Step 2; HOTEL_READ_YOUR_WRITES_SECONDS changes it.
     own_writes = ReadYourWrites(
         lambda: datetime.now(timezone.utc),
         timedelta(seconds=float(os.getenv("HOTEL_READ_YOUR_WRITES_SECONDS", "5"))),
     )
 
+    def hotel(work: Callable[[HotelWork], T]) -> T:
+        with Session(engine) as session, session.begin():
+            store = PostgresReservationStore(session, rooms)
+            service = BookingService(
+                rooms,
+                CountingReservationStore(store, stats),
+                PostgresFrontDesk(session),
+                OutboxNotificationSender(session),
+                slow_step_seconds=slow_step,
+            )
+            result = work(HotelWork(service, PostgresIdempotencyStore(session), PostgresSagaLog(session)))
+            store.save_changes()
+            return result
+
+    def after_charge(reservation_id: str) -> None:
+        if os.getenv("HOTEL_CRASH_AFTER_CHARGE") == "1":
+            print(
+                f"HOTEL_CRASH_AFTER_CHARGE: c-{reservation_id} was charged; "
+                "stopping before saga_runs leaves room_reserved.",
+                flush=True,
+            )
+            os._exit(1)
+
+    def rooms_changed() -> None:
+        try:
+            cache.invalidate()
+        except RedisError:
+            pass
+
+    card = PostgresCardCompany(payments)
+    saga = BookingSaga(hotel, card, after_charge=after_charge, rooms_changed=rooms_changed)
+
+    def before_mark(note_id: int) -> None:
+        if os.getenv("HOTEL_CRASH_BEFORE_MARK") == "1":
+            print(
+                f"HOTEL_CRASH_BEFORE_MARK: note {note_id} is on the broker; "
+                "stopping before marking it sent in the outbox.",
+                flush=True,
+            )
+            os._exit(1)
+
+    broker_port = int(os.getenv("HOTEL_BROKER_PORT", "6380"))
+
+    def new_broker() -> RedisStreamBroker:
+        return RedisStreamBroker(
+            lambda: Redis(
+                host="localhost",
+                port=broker_port,
+                decode_responses=True,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+                retry=Retry(NoBackoff(), 0),
+            )
+        )
+
+    relay = OutboxRelay(engine, new_broker(), before_mark=before_mark)
+    emails = EmailService(engine, new_broker(), email)
+
     def unit_of_work(work: Callable[[BookingService, IdempotencyStore], Response]) -> Response:
-        # One request: a fresh store over its own session, counted for GET /stats; save what changed
-        # at the end. P11 makes it one transaction, shared by the reservations and the idempotency
-        # keys, and commits only when the request succeeded - so a refused booking leaves no key
-        # behind, and a crash midway leaves neither the key nor the booking.
-        # P12b adds a second transaction, in the payments database, opened only when a deposit is
-        # taken - so a cancel or a read never needs the payments database.
-        # If work raises, closing the sessions rolls both transactions back.
-        with Session(engine) as session, Session(payments) as payments_session:
-            transaction = session.begin()
+        # Commits whenever work returns normally so cancel updates and EditClash rows persist.
+        with Session(engine) as session, session.begin():
             store = PostgresReservationStore(session, rooms)
             keys = PostgresIdempotencyStore(session)
-            deposits = PostgresPaymentService(payments_session)
             answer = work(
                 BookingService(
                     rooms,
                     CountingReservationStore(store, stats),
-                    deposits,
-                    notifications,
+                    PostgresFrontDesk(session),
+                    OutboxNotificationSender(session),
                     slow_step_seconds=slow_step,
                 ),
                 keys,
             )
             store.save_changes()
-            if not 200 <= answer.status_code < 300:
-                transaction.rollback()  # and the payments transaction, if any, when its session closes
-                return answer
-            if deposits.taken_for is None:
-                # A cancel, or a retry answered from its key: only the hotel database changed.
-                transaction.commit()
-                return answer
-            # P12b: two databases changed. They commit together, or neither does.
-            outcome = coordinator.commit(
-                deposits.taken_for,
-                [
-                    PostgresParticipant("booking", session, hotel_commits),
-                    PostgresParticipant("payment", payments_session, payments_commits),
-                ],
-            )
-            if outcome == Outcome.ABORTED:
-                return problem(
-                    503,
-                    "NotBooked",
-                    "The two databases could not both promise to commit, so nothing was booked.",
-                )
             return answer
 
     def read_on(database: Engine, work: Callable[[BookingService], object]) -> object:
-        # Closing the session ends the read's implicit transaction without saving anything.
         with Session(database) as session:
             store = PostgresReservationStore(session, rooms)
-            return work(BookingService(rooms, CountingReservationStore(store, stats), InMemoryPaymentService({}), notifications))
+            return work(
+                BookingService(
+                    rooms,
+                    CountingReservationStore(store, stats),
+                    PostgresFrontDesk(session),
+                    OutboxNotificationSender(session),
+                )
+            )
 
     def reads(wanted: ReadFrom, work: Callable[[BookingService], object]) -> ReadAnswer:
-        # P12: one read, on the database the API asked for. No transaction is committed and nothing is
-        # saved: a read changes nothing. If the replica fails to answer - stopped, restarting,
-        # refusing connections - the read is asked again on the primary, which always has the answer,
-        # and Hotel-Read-From says so.
         if wanted == ReadFrom.REPLICA:
             try:
                 return ReadAnswer(read_on(replica, work), ReadFrom.REPLICA)
             except OperationalError as error:
-                print(f"The replica did not answer ({' '.join(str(error.orig).split())}); reading from the primary.")
+                print(
+                    f"The replica did not answer ({' '.join(str(error.orig).split())}); reading from the primary."
+                )
         return ReadAnswer(read_on(engine, work), ReadFrom.PRIMARY)
 
-    # P09 Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
+    # P12c Step 4: finish any saga runs left behind by a crash before serving new traffic.
+    for reservation_id, found, ended in saga.resume_unfinished():
+        print(f"Recovery: {reservation_id} was {found}, now {ended}.", flush=True)
+
+    relay.start()
+    emails.start()
     try:
         uvicorn.run(
-            create_app(rooms, unit_of_work, stats, cache, notifications.counts, reads, own_writes),
+            create_app(
+                rooms,
+                unit_of_work,
+                saga,
+                stats,
+                cache,
+                lambda: NotificationCounts(0, 0, 0, 0),
+                reads,
+                own_writes,
+            ),
             host="localhost",
             port=int(os.getenv("HOTEL_PORT", "5080")),
         )
     finally:
-        print("Draining the notification queue...")
-        notifications.close(drain=True)
-        print(f"Notification worker stopped. {notifications.counts()}")
+        relay.stop()
+        emails.stop()
 
 
 if __name__ == "__main__":
