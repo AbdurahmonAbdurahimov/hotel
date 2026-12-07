@@ -86,6 +86,8 @@ python3 main.py
 
 On startup, the app automatically runs `saga.resume_unfinished()` to finish any saga runs left incomplete by a crash, starts the `OutboxRelay` and idempotent `EmailService` background threads, and listens on `http://localhost:5080` by default.
 
+Open **`http://localhost:5080/`** in your browser to use the minimalist web frontend (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`) for searching rooms, booking with an `Idempotency-Key`, viewing reservations across the primary/replica read-your-writes window, editing special requests with version vectors, cancelling bookings, and inspecting live `/stats`.
+
 ### Environment Variables
 
 | Variable | Default | Description |

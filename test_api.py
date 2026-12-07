@@ -404,5 +404,24 @@ class SpecialRequestTests(unittest.TestCase):
         )
 
 
+class FrontendTests(unittest.TestCase):
+    """Minimalist frontend assets served directly from FastAPI."""
+
+    def test_frontend_html_css_and_js_are_served(self) -> None:
+        client = new_client()
+        page = client.get("/")
+        self.assertEqual(200, page.status_code)
+        self.assertIn("text/html", page.headers["content-type"])
+        self.assertIn("Atelier Hotel", page.text)
+
+        css = client.get("/static/styles.css")
+        self.assertEqual(200, css.status_code)
+        self.assertIn("text/css", css.headers["content-type"])
+
+        js = client.get("/static/app.js")
+        self.assertEqual(200, js.status_code)
+        self.assertIn("/reservations", js.text)
+
+
 if __name__ == "__main__":
     unittest.main()

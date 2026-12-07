@@ -14,7 +14,8 @@ from typing import Any, Callable
 
 from fastapi import Body, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from hotel_booking.api_cache import AvailabilityCache
 from hotel_booking.api_reads import READ_FROM_HEADER, ReadFrom, ReadWork, ReadYourWrites
@@ -234,6 +235,13 @@ def create_app(
 ) -> FastAPI:
     # docs/openapi.yaml is the contract, so FastAPI must not publish one of its own.
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    frontend_dir = Path(__file__).resolve().parent.parent / "frontend"
+    if frontend_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=frontend_dir), name="static")
+
+        @app.get("/")
+        def index() -> Response:
+            return FileResponse(frontend_dir / "index.html")
 
     @app.exception_handler(RequestValidationError)
     def not_json(request: Request, error) -> JSONResponse:
