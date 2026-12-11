@@ -35,4 +35,14 @@ Proof: `ReservationStore.find("R101")` returns Maya's reservation for R7 on 12�
 ## R6 · Safe confirmation failure
 If sending a confirmation fails after the reservation is saved, the booking stays Confirmed and the app returns `Accepted <id>` with `notification_failed=True`.
 Check: FakeNotificationSender fails → `Accepted R101`, `notification_failed=True`, `store.count() == 1`.
-Proof: `test_a_failed_confirmation_keeps_the_booking` passes.
+Proof (P04, commit `dd6db3f`): `test_a_failed_confirmation_keeps_the_booking` passes.
+
+Since P12c the rule is kept by the transactional outbox instead of a flag:
+- Confirming the reservation and writing its confirmation note to the `outbox` table commit in one transaction.
+- The email is sent afterwards, so a broker or email failure can no longer touch the saved booking.
+- If the outbox write itself fails, `confirm` raises and nothing commits, so a confirmation cannot be silently lost.
+- The API still returns `notificationFailed: false` to keep its contract.
+
+Proof (P12c):
+- `test_a_failed_outbox_write_raises_so_confirmation_does_not_silently_drop_it` and `test_relay_republishes_if_process_dies_before_marking_sent` pass.
+- `docs/outbox-trace.md` step 2a: a booking made while the broker was stopped returned `201 Confirmed`, and its email was sent once the broker came back.

@@ -6,25 +6,39 @@ Low-level design decides the classes, what data and rules each class keeps, and 
 ## Where the methods live
 - `DateRange.overlaps` lives on `DateRange` because check-in/check-out night arithmetic belongs to the date range itself.
 - `Reservation.blocks` lives on `Reservation` because only a `Confirmed` reservation for the matching room and overlapping dates blocks a new booking.
+- `Reservation.cancel()` lives on `Reservation` because cancelling only changes the reservation's own status, from Confirmed to Cancelled, and nothing else has to know how.
+- `ReservationStore.has_overlap()` lives on `ReservationStore` because only the store can see every reservation, so only it can say whether any of them blocks this room for these nights.
 - `BookingService` coordinates the flow (`find_free_rooms`, `reserve`, `cancel`) by delegating to `DateRange`, `ReservationStore`, and `EmailSender`.
 
 ## Activity traces
-1. Maya 12–14 Nov on free R7: valid dates (Yes) → no overlap (No) → create `R101`, save, send confirmation → `Accepted R101`.
-2. Omar 13–15 Nov on R7 (after Maya): valid dates (Yes) → overlap with `R101` on night of 13th (Yes) → `Unavailable`.
-3. Omar 15–15 Nov on R8: valid dates (`15 > 15` is No) → `InvalidDates`.
+1. **Omar, R7, 13–15 Nov** (Maya has 12–14). First diamond: is check-out after check-in? Yes. Second diamond: does a Confirmed booking share a night? Yes, the 13th. The request ends at "Unavailable · save nothing".
+2. **Nora, R7, 14–16 Nov** (Maya has 12–14). First diamond: Yes. Second diamond: No, because Maya's last night is the 13th and Nora's first night is the 14th. The request is saved as Confirmed, the email is sent, and it ends at "Accepted R102".
+3. **Omar, R8, 15–15 Nov.** First diamond: is check-out after check-in? No, 15 is not after 15. The request ends at "InvalidDates · save nothing", and the second diamond is never reached.
 
 ## Prediction
-When Maya and Omar both book R7 for 12–14 Nov at the same moment with `slow_step_seconds=0.5`, both threads call `has_overlap` before either thread calls `save`, so both see R7 as free and both receive `Accepted`.
+Before running the demo: Nora asks for R7 on 14–16 Nov while Maya holds 12–14. They share no night, because check-out day 14 is free, so I expect `Nora books R7 14-16 Nov: Accepted R102`: R102 because R101 is Maya's.
+Result: the demo printed exactly that line.
 
 ## The race
-Running `python3 hotel_booking.py --race` confirms a double booking (`Confirmed reservations for R7 on 12-14 Nov: 2`). This happens because `BookingService.reserve` uses a non-atomic **check-then-act** sequence (`has_overlap` followed by `sleep` then `save`) without any lock or database constraint.
+Prediction: if Maya and Omar book R7 for 12–14 Nov at the same moment, R7 will end up with **2** Confirmed reservations.
+
+What happened: both requests were Accepted (R101 and R102), and R7 had 2 Confirmed reservations for the same nights, which breaks R3. The problem sits between `has_overlap()` and `save()` in `reserve`: both requests checked before either one saved, so each acted on an answer that was already out of date (check, then act).
+
+Observed with the P03 program (`python hotel_booking.py --race`, commit `e4ebf4c`), re-run on 2026-12-11 with the same result. Since P09 the database refuses the second save, so today `python main.py --race` prints `Confirmed reservations for R7 on 12-14 Nov: 1` and `Only one guest has R7.`
 
 ---
 
 # P04 design notes
 
 ## Refactoring
-Today we restructure the P03 code into modules (`domain.py`, `stores.py`, `notifications.py`, `booking.py`, `main.py`) without changing any externally visible behaviour for R1–R5.
+A refactoring changes the structure of the code (names, files, which class depends on what) without changing what the program does. Today we restructure the P03 code into modules (`domain.py`, `stores.py`, `notifications.py`, `booking.py`, `main.py`) without changing any externally visible behaviour for R1–R5.
+
+Must stay the same:
+- The tests from Step 2: all 6 still pass after every move.
+- The demo output: the same nine lines as in P03.
+- The race demo: still "Double booking!", because refactoring does not fix bugs.
+
+*(File names as at P04, commit `dd6db3f`. P06 later moved them into the `rooms/`, `reservations/`, `payments/` and `notifications/` packages.)*
 
 ## What our code breaks
 In P03, `BookingService` violated:
@@ -52,6 +66,11 @@ In P03, `BookingService` violated:
   - `hotel_booking.payments` (public: `PaymentService`, `PaymentStatus`; internal: `SimulatedPaymentService`)
   - `hotel_booking.notifications` (public: `Confirmation`, `NotificationSender`; internal: `EmailNotificationSender`, `SmsNotificationSender`)
 - `main.py` is the only application file that imports `.internal` modules.
+- *Names as at P06, commit `0b8142e`. Since then:*
+  - P12b/P12c replaced `PaymentService`/`PaymentStatus` with `CardCompany`, `ChargeStatus` and `RefundStatus`, used by the booking saga (`api_saga.py`) rather than by Reservations.
+  - Rooms gained `FrontDesk`.
+  - Notifications gained `outbox.py`, `broker.py` and `email_service.py`, which the first border rule also forbids.
+  - The draw.io page "Modules" shows the current names.
 
 ## Architecture rules
 - Enforced via `pyproject.toml` (`import-linter`) and `test_architecture.py`:

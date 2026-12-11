@@ -23,7 +23,14 @@ from sqlalchemy.orm import Session
 from hotel_booking.api import CountingReservationStore, Stats, create_app
 from hotel_booking.api_cache import AvailabilityCache, RedisKeyValueStore
 from hotel_booking.api_reads import ReadAnswer, ReadFrom, ReadYourWrites
-from hotel_booking.api_saga import BookingSaga, HotelWork, InMemorySagaLog, PostgresSagaLog, SagaAnswer
+from hotel_booking.api_saga import (
+    BookingSaga,
+    HotelWork,
+    InMemorySagaLog,
+    Outcome,
+    PostgresSagaLog,
+    SagaAnswer,
+)
 from hotel_booking.notifications import NotificationCounts
 from hotel_booking.notifications.broker import RedisStreamBroker
 from hotel_booking.notifications.email_service import EmailService
@@ -80,6 +87,9 @@ def _in_memory_saga(slow_step_seconds: float = 0):
 def _describe_answer(answer: SagaAnswer) -> str:
     if answer.refused:
         return answer.refused
+    if answer.outcome is Outcome.BOOKED:
+        # R2: the guest still hears "Accepted <id>", as in P03; "Booked" is the saga's own word.
+        return f"Accepted {answer.reservation_id}"
     if answer.outcome is not None:
         return f"{answer.outcome.value} {answer.reservation_id}"
     return "InProgress"
