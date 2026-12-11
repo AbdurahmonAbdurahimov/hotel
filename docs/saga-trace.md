@@ -58,3 +58,14 @@ Replaced P12b's two-phase commit with `BookingSaga` (`hotel_booking/api_saga.py`
     R103           | stuck | RoomWithdrawn | refund r-R103 refused: the card is closed
    ```
    - `R103` is `Cancelled`, `charges` has exactly one charge `c-R103` (`240.00`), and Nora's `240.00` owed refund is explicitly visible in the in-tray for manual follow-up rather than silently dropped or blocking database locks.
+
+5. **What Nora is owed, and who has to pay it:** Nora is owed her 240.00 EUR deposit. The card company has already taken it and will not refund to a closed card, so the hotel has to pay it back some other way, for example by bank transfer. A person at the front desk or in accounts works from the in-tray: they contact Nora, pay her, and then close the run by hand. No code can finish this step, which is why the run is `stuck` and not `compensated`.
+
+## Re-check on 2026-12-11: the same failure with an open card
+
+Run on the current code to see the other side of Step 4: the refund that *can* be made.
+
+- Started the app with `HOTEL_CRASH_AFTER_CHARGE=1` and booked R8, 24–26 Nov, for a guest with 500.00 (`guest5R8@example.com`). No answer came back, and the app stopped: `c-R113 was charged; stopping before saga_runs leaves room_reserved.` R113 was `Pending`, its run at `room_reserved`, and the balance 260.00.
+- Took R8 out of service and started the app normally: `Recovery: R113 was room_reserved, now compensated.`
+- R113 is `Cancelled`, and its run is `compensated | RoomWithdrawn`. The card company holds one charge `c-R113` (240.00) and one refund `r-R113` (240.00), and the balance is back to 500.00. The in-tray is empty.
+- R8 was put back in service afterwards.

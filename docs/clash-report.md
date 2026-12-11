@@ -23,6 +23,10 @@ Against Maya's confirmed reservation `R101` (initial `specialRequest: null`, `ve
     1 | R101           | late checkout | {"A": 1}     | extra bed     | {"B": 1}
   ```
 
+### Re-check on 2026-12-11
+
+The same three files against a fresh booking, R114, on the current code: `200` with `version {"A":1}`, then `409 VersionStale`, then `409 EditClash`. The `clashes` table kept `late checkout {"A": 1}` and recorded `extra bed {"B": 1}`. The booking's confirmation went through the outbox: note 9006 was marked `sent` and the `emails` table has one row for R114.
+
 ## Why version vectors instead of wall-clock timestamps (last-write-wins)
 
 If edits were ordered by wall-clock timestamps ("last write wins"):
