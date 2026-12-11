@@ -112,7 +112,8 @@ In P03, `BookingService` violated:
 
 ## After
 - 17 green tests (8 behaviour + 3 architecture border checks + 6 API tests).
-- `tools/measure.py` benchmarks 1,000 searches and prints latency + `GET /stats` delta.
+- `tools/measure.py` benchmarks 1,000 searches and prints latency + `GET /stats` delta. No cache: 5.9 ms average, 13.1 ms p95, 2,000 queries. With the cache: 1.3 ms average, 2.1 ms p95, 2 queries (`docs/cache-experiment.md`).
+- Stale result: before invalidation, a search within the 30 s TTL still showed R7 after it was booked. Fixed by raising `availability:version` on every successful POST and DELETE, so older keys are never read again.
 
 ---
 
@@ -123,6 +124,7 @@ In P03, `BookingService` violated:
 - Enforced `reservations_no_overlap` GiST exclusion constraint in PostgreSQL (`db/init.sql`) and `threading.Lock` + overlap check inside `InMemoryReservationStore.save`.
 - `BookingService.reserve` catches `OverlapRejected` and returns `Unavailable` (`409 Conflict`).
 - 19 green checks (8 behaviour + 3 architecture + 7 API + 1 store overlap test).
+- Re-checked on 2026-12-11 on the current code: two funded guests booked R8 for 20–22 Nov at the same moment. One got `201 R111`, the other `409 Unavailable`, and the loser was not charged.
 
 ---
 
@@ -142,7 +144,10 @@ In P03, `BookingService` violated:
 - Added `IdempotencyStore` & `KeyClaim` (`hotel_booking/reservations/idempotency.py`), backed by `InMemoryIdempotencyStore` and `PostgresIdempotencyStore` (`idempotency_keys` table in `db/init.sql`).
 - `POST /reservations` reads optional `Idempotency-Key`, hashes `guestName|guestEmail|room|checkIn|checkOut` with MD5, returns `201` on repeat, `422 IdempotencyKeyReused` on mismatched payload, and releases the key when a booking is refused.
 - Added `with_backoff` (`hotel_booking/api_retry.py`) with exponential backoff, full jitter, and deadline.
+- Step 1, before the fix: Maya's retry of her own booking got `409 Unavailable`. The first request had already booked R7, so her retry clashed with her own room.
+- The duplicate-key error now means "this key was already claimed": `claim()` turns the unique violation on `idempotency_keys` into `KeyClaim(False, …)`. The same body gets the original reservation back; a different body gets `422 IdempotencyKeyReused`.
 - 26 green checks (22 from P10 + 4 P11 idempotency & retry tests).
+- Re-checked on 2026-12-11: the same key sent twice returned `201 R109` both times, and that key with another body returned `422`.
 
 ---
 
@@ -152,7 +157,9 @@ In P03, `BookingService` violated:
 - Added `GET /reservations/{id}` and `BookingService.find_reservation`.
 - Added `hotel_booking/api_reads.py` (`ReadFrom`, `ReadAnswer`, `ReadYourWrites`) using the `hotel-wrote-at` cookie with a 5-second read-your-writes window.
 - `GET /rooms/availability` (on cache miss) and `GET /reservations/{id}` route to `primary` within 5 s of a write and to `replica` otherwise (falling back to `primary` if the replica is unreachable), reporting `Hotel-Read-From`.
+- Why the refresh said 404 when the booking existed: the page read from the replica a few milliseconds after the booking committed on the primary. The replica had not replayed that insert yet, so for it R101 did not exist (replica lag, `docs/replica-lag.md`).
 - 30 green checks (26 from P11 + 4 P12 read-replica tests).
+- Re-checked on 2026-12-11: right after booking R111, the writer's `hotel-wrote-at` cookie read it from the primary (`Hotel-Read-From: primary`); a reader without the cookie got it from the replica.
 
 ---
 
@@ -166,6 +173,9 @@ In P03, `BookingService` violated:
 - Added `hotel_booking/api_commit.py` (`TwoPhaseCommit`, `PostgresParticipant`, `PostgresDecisionLog`) wired into `main.py` with `HOTEL_CRASH_BETWEEN_PHASES=1` support.
 - Measured 2PC cost with `tools/commit_cost.py`: `0.8 ms` vs `1.4 ms` median (`+0.6 ms`, `docs/two-phase-cost.md`); traced crash-between-phases lock blocking (`blocked_by = {0}`) and manual recovery (`docs/two-databases.md`, `docs/adr-007-two-phase-commit.md`).
 - 34 green checks (31 unit/API/commit tests + 3 architecture border checks / `lint-imports` 3 kept, 0 broken).
+- Re-checked on 2026-12-11 by running commit `4b75ac0`: 34 tests pass, `lint-imports` 3 kept, the contract is at `1.5.0`, and there are seven ADRs.
+- *Since P12c:* ADR-008 replaced two-phase commit with the booking saga. So `hotel_booking/api_commit.py`, `tools/commit_cost.py`, `test_commit.py` and the `decisions` table are no longer in the tree; they live in commit `4b75ac0`. `max_prepared_transactions=10` is still set on all three servers.
+- Open question for the hotel manager, found on 2026-12-11: cancelling a booking (`DELETE /reservations/{id}`) frees the room but does **not** refund its deposit. Maya's two test bookings, R105 and R106, were cancelled and her 480 EUR stayed charged. `docs/contexts.md` says only that a Paid deposit *can* be refunded; whether a cancellation *should* refund it is a policy decision, not yet made.
 
 ---
 

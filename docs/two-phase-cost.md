@@ -1,6 +1,6 @@
 # What two-phase commit costs
 
-Measured with `tools/commit_cost.py` (Step 4): the same job - one row in each database - 200 times
+Measured with `tools/commit_cost.py` (Step 4; the tool was removed with two-phase commit in P12c and is in commit `4b75ac0`): the same job - one row in each database - 200 times
 each way, after 20 to warm up, both databases in Docker Desktop on one laptop.
 
 | Run | One after the other (median) | Two-phase commit (median) | Two-phase adds |
