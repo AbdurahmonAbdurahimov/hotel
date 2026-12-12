@@ -1,0 +1,65 @@
+# P03 design notes
+
+## Why design before code
+Low-level design decides the classes, what data and rules each class keeps, and who calls whom before we write code, so rules like date overlap live in one place (`DateRange.overlaps`) instead of being duplicated across the website and reception desk.
+
+## Where the methods live
+- `DateRange.overlaps` lives on `DateRange` because check-in/check-out night arithmetic belongs to the date range itself.
+- `Reservation.blocks` lives on `Reservation` because only a `Confirmed` reservation for the matching room and overlapping dates blocks a new booking.
+- `BookingService` coordinates the flow (`find_free_rooms`, `reserve`, `cancel`) by delegating to `DateRange`, `ReservationStore`, and `EmailSender`.
+
+## Activity traces
+1. Maya 12–14 Nov on free R7: valid dates (Yes) → no overlap (No) → create `R101`, save, send confirmation → `Accepted R101`.
+2. Omar 13–15 Nov on R7 (after Maya): valid dates (Yes) → overlap with `R101` on night of 13th (Yes) → `Unavailable`.
+3. Omar 15–15 Nov on R8: valid dates (`15 > 15` is No) → `InvalidDates`.
+
+## Prediction
+When Maya and Omar both book R7 for 12–14 Nov at the same moment with `slow_step_seconds=0.5`, both threads call `has_overlap` before either thread calls `save`, so both see R7 as free and both receive `Accepted`.
+
+## The race
+Running `python3 hotel_booking.py --race` confirms a double booking (`Confirmed reservations for R7 on 12-14 Nov: 2`). This happens because `BookingService.reserve` uses a non-atomic **check-then-act** sequence (`has_overlap` followed by `sleep` then `save`) without any lock or database constraint.
+
+---
+
+# P04 design notes
+
+## Refactoring
+Today we restructure the P03 code into modules (`domain.py`, `stores.py`, `notifications.py`, `booking.py`, `main.py`) without changing any externally visible behaviour for R1–R5.
+
+## What our code breaks
+In P03, `BookingService` violated:
+- **Dependency Inversion Principle (DIP)**: `BookingService` depended directly on concrete `ReservationStore` and `EmailSender` instead of abstractions (`Protocol`s).
+- **Open/Closed Principle (OCP)**: Adding SMS confirmations or PostgreSQL storage required editing `BookingService`.
+
+## Proof
+- `python3 -m unittest -v` runs 8 tests (6 locking P03 behaviour + R6 failed confirmation + SMS without changing `BookingService`) — all pass.
+- `python3 main.py` prints the exact 9 demo lines from P03.
+- `python3 main.py --race` still shows the double booking (concurrency is fixed in P09).
+
+---
+
+# P07 design notes
+
+## API decisions
+- Three HTTP endpoints (`GET /rooms/availability`, `POST /reservations`, `DELETE /reservations/{id}`) plus `GET /openapi.yaml` live in `hotel_booking/api.py` outside the four modules.
+- Errors use RFC 9457 Problem Details (`application/problem+json`) with five titles: `Unavailable`, `InvalidDates`, `UnknownRoom`, `InvalidRequest`, `NotFound`.
+- Search uses cursor pagination (`limit`, `after`, `next`).
+
+## API tests
+- `test_api.py` runs 4 HTTP-in/HTTP-out tests via FastAPI `TestClient` against `InMemoryReservationStore` (no Docker needed for unit/API tests).
+
+## After
+- 15 green checks (8 behaviour + 3 architecture border checks + 4 API tests).
+- `PostgresRoomCatalog` and `PostgresReservationStore` persist rooms and reservations in PostgreSQL 18 via Docker Compose.
+
+---
+
+# P08 design notes
+
+## Cache rule
+- Only `GET /rooms/availability` reads/writes the Redis cache (`availability:v{version}:{checkIn}:{checkOut}`, TTL 30s).
+- `POST /reservations` and `DELETE /reservations/{id}` never read the cache; they always check PostgreSQL and call `cache.invalidate()` (`INCR availability:version`) after the unit of work commits.
+
+## After
+- 17 green tests (8 behaviour + 3 architecture border checks + 6 API tests).
+- `tools/measure.py` benchmarks 1,000 searches and prints latency + `GET /stats` delta.

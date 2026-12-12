@@ -179,5 +179,6 @@ With `python3 main.py` running against Docker:
 - `docs/adr-001-modular-monolith.md` through `docs/adr-008-sagas-and-one-database.md` — Architecture Decision Records (`ADR-008` supersedes `ADR-007`)
 - `docs/outbox-trace.md`, `docs/saga-trace.md`, `docs/clash-report.md` — P12c live traces for the transactional outbox, booking saga recovery/in-tray, and version-vector clash detection
 - `docs/design-notes.md` — Incremental design notes across all stages
-- `coursework/P01-project-baseline/` — P01 written plan (scope, requirements, glossary, context sketch) and how each promise maps to this hotel project
-- `coursework/P02-process-lab/` — P02 OS lab: parent/child process code, real run evidence and `Worksheet.md`
+- `practices/` — one folder per practice, P01 to P12c: the project as it stood at the end of each lesson, with a README (in Uzbek) on what was done; see `practices/README.md`
+- `practices/P01/` — P01 written plan (scope, requirements, glossary, context sketch) and how each promise maps to this hotel project
+- `practices/P02/` — P02 OS lab: parent/child process code, real run evidence and `Worksheet.md`
