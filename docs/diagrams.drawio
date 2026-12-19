@@ -651,4 +651,51 @@
       </root>
     </mxGraphModel>
   </diagram>
+  <diagram id="service-boundaries" name="Service boundaries">
+    <mxGraphModel dx="1200" dy="760" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="sb-cap-sell" value="&lt;b&gt;Sell each room once&lt;/b&gt;&lt;br&gt;&lt;i&gt;Owner: booking team&lt;/i&gt;&lt;br&gt;&lt;hr&gt;rooms, reservations, saga_runs,&lt;br&gt;idempotency_keys, clashes" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="80" y="80" width="250" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-cap-pay" value="&lt;b&gt;Take and refund deposits&lt;/b&gt;&lt;br&gt;&lt;i&gt;Owner: booking team&lt;/i&gt;&lt;br&gt;&lt;hr&gt;no local money table&lt;br&gt;(saga_runs keeps charge_request)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="80" y="280" width="250" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-cap-outbox" value="&lt;b&gt;Remember an email is owed&lt;/b&gt;&lt;br&gt;&lt;i&gt;Owner: booking team&lt;/i&gt;&lt;br&gt;&lt;hr&gt;outbox (written in booking tx)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="430" y="80" width="240" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-cap-notif" value="&lt;b&gt;Tell the guest&lt;/b&gt;&lt;br&gt;&lt;i&gt;Owner: marketing team&lt;/i&gt;&lt;br&gt;&lt;hr&gt;emails (needs its own DB)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="820" y="80" width="250" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-card" value="&lt;b&gt;Card company (payments)&lt;/b&gt;&lt;br&gt;&lt;i&gt;External system (port 5434)&lt;/i&gt;&lt;br&gt;&lt;hr&gt;accounts, charges" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="80" y="460" width="250" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-broker" value="&lt;b&gt;Broker (Redis Stream)&lt;/b&gt;&lt;br&gt;&lt;i&gt;port 6380&lt;/i&gt;&lt;br&gt;&lt;hr&gt;stream: notes" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="430" y="280" width="240" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-wrong" value="&lt;b&gt;emails table in db (port 15432)&lt;/b&gt;&lt;br&gt;Wrong side: written by marketing,&lt;br&gt;stored in booking team's DB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;dashed=1;fontSize=11;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="820" y="280" width="250" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-e1" value="call: charge / refund" style="endArrow=classic;html=1;fontSize=11;fontFamily=Helvetica;" edge="1" parent="1" source="sb-cap-sell" target="sb-cap-pay">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-e2" value="call: charge / refund / void" style="endArrow=classic;html=1;fontSize=11;fontFamily=Helvetica;" edge="1" parent="1" source="sb-cap-pay" target="sb-card">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-e3" value="same tx: outbox row" style="endArrow=classic;html=1;fontSize=11;fontFamily=Helvetica;" edge="1" parent="1" source="sb-cap-sell" target="sb-cap-outbox">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-e4" value="event: publish note" style="endArrow=open;dashed=1;html=1;fontSize=11;fontFamily=Helvetica;" edge="1" parent="1" source="sb-cap-outbox" target="sb-broker">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-e5" value="event: BookingConfirmed (email, room, dates)" style="endArrow=open;dashed=1;html=1;fontSize=11;fontFamily=Helvetica;" edge="1" parent="1" source="sb-broker" target="sb-cap-notif">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="sb-e6" value="belongs to Notifications (move out of db)" style="endArrow=open;dashed=1;strokeColor=#b85450;fontColor=#b85450;strokeWidth=1.5;html=1;fontSize=11;fontFamily=Helvetica;" edge="1" parent="1" source="sb-wrong" target="sb-cap-notif">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
 </mxfile>

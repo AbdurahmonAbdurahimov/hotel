@@ -81,3 +81,15 @@
 | Response | Cache serves repeated reads without hitting PostgreSQL |
 | Measure | At least 20% fewer watt-hours per 1,000 completed searches |
 | Checked in | P08, P24 |
+
+## S7 · Release: email changes ship without touching bookings
+
+| Part | S7 |
+|---|---|
+| Source | Marketing team |
+| Stimulus | Ships a new confirmation email template |
+| Environment | Normal operation, once a week |
+| Artifact | Notifications |
+| Response | The new email ships without restarting or risking the booking API |
+| Measure | 0 booking-app restarts per email release; 1 team agrees on the release day |
+| Checked in | P13 (design), P17 (service split) |

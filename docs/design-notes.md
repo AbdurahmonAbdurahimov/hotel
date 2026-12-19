@@ -197,3 +197,11 @@ In P03, `BookingService` violated:
   - **The booking and its deposit.** Today it needs a saga only because the guest's card lives at an external card company we do not control. If the hotel held guest account balances in its own database, taking the deposit and confirming the reservation would belong in a single local ACID transaction — avoiding both 2PC's blocking window and a saga's intermediate states and compensation failures.
 - **Verification:** 48 unit/API/outbox/saga/version/architecture tests OK (`python -m unittest`), `lint-imports` 3 contracts kept, 0 broken, and ADR-008 (`docs/adr-008-sagas-and-one-database.md`, superseding ADR-007).
 - Re-checked on 2026-12-11 on the current code: crash after the charge, then recovery with the room withdrawn and an open card, ended `compensated` with one charge and one refund (`docs/saga-trace.md`). The three special-request edits answered 200, 409 VersionStale and 409 EditClash, and the booking's confirmation went through the outbox once (`docs/clash-report.md`). The brief expects 45 tests plus 3 contracts; the project has 49 tests, because it has extra tests beyond the brief's.
+
+---
+
+# P13 design notes
+
+## Service-boundary design studio
+- **First thing to agree on before releasing Notifications alone:** Both teams must freeze and contract-test the `BookingConfirmed` note schema on the `broker` stream (`note`, `event`, `reservation`, `payload` with `reservationId`, `guestEmail`, `room`, `checkIn`, `checkOut`) and move the `emails` table out of `db` into Notifications' own database so no shared table remains.
+- **Evidence & decision:** Recorded store inventory, 3-architecture comparison, ownership map, and broker/payments outage behaviour in `docs/service-boundaries.md`; added S7 to `docs/quality-scenarios.md`; scored the options in `docs/scorecard.md`; drew `Service boundaries` in `docs/diagrams.drawio`; and captured the decision in `docs/adr-009-notifications-service.md`.
