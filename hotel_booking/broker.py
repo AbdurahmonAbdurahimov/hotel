@@ -1,17 +1,21 @@
-"""P12c Step 2: Redis Stream broker for outbox notes."""
+"""P14 Step 2: shared Redis Stream broker and helpers for outbox notes and email delivery."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable
 
 from redis import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import ResponseError
+from redis.exceptions import TimeoutError as RedisTimeoutError
+from sqlalchemy.exc import OperationalError
 
-from hotel_booking.notifications.outbox import Note
+from hotel_booking.notifications import Note
 
 STREAM = "notes"
 GROUP = "email"
 CONSUMER = "hotel"
+UNREACHABLE_CLASSES = ("08", "57")
 
 
 @dataclass(frozen=True)
@@ -20,6 +24,24 @@ class Delivery:
 
     entry_id: str
     note: Note
+
+
+def describe(error: Exception) -> str:
+    """A short, human-readable one-line reason for a background loop error."""
+    if isinstance(error, (RedisConnectionError, RedisTimeoutError)):
+        return "the broker did not answer"
+    if isinstance(error, OperationalError):
+        sqlstate = getattr(error.orig, "sqlstate", None)
+        if sqlstate is None or str(sqlstate)[:2] in UNREACHABLE_CLASSES:
+            return "the hotel database did not answer"
+    return " ".join(str(error).split())
+
+
+def reconnect_quietly(broker: Any) -> None:
+    try:
+        broker.reconnect()
+    except Exception:
+        pass
 
 
 class RedisStreamBroker:

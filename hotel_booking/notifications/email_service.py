@@ -7,9 +7,8 @@ from typing import Protocol
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
+from hotel_booking.broker import Delivery, RedisStreamBroker, describe, reconnect_quietly
 from hotel_booking.notifications import NotificationSender
-from hotel_booking.notifications.broker import Delivery, RedisStreamBroker
-from hotel_booking.notifications.outbox import describe, reconnect_quietly
 
 
 class EmailLog(Protocol):
@@ -36,7 +35,7 @@ class PostgresEmailLog:
     def record(self, note_id: int, reservation_id: str) -> bool:
         row = self._session.execute(
             text(
-                "INSERT INTO emails (note_id, reservation_id) "
+                "INSERT INTO notifications.emails (note_id, reservation_id) "
                 "VALUES (:note, :reservation) "
                 "ON CONFLICT (note_id) DO NOTHING "
                 "RETURNING note_id"

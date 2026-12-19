@@ -31,11 +31,10 @@ from hotel_booking.api_saga import (
     PostgresSagaLog,
     SagaAnswer,
 )
+from hotel_booking.broker import RedisStreamBroker
 from hotel_booking.notifications import NotificationCounts
-from hotel_booking.notifications.broker import RedisStreamBroker
 from hotel_booking.notifications.email_service import EmailService
 from hotel_booking.notifications.internal import EmailNotificationSender
-from hotel_booking.notifications.outbox import OutboxNotificationSender, OutboxRelay
 from hotel_booking.payments.internal import InMemoryCardCompany, PostgresCardCompany, STARTING_BALANCES
 from hotel_booking.reservations import BookingService, DateRange, Guest, IdempotencyStore
 from hotel_booking.reservations.internal import (
@@ -44,6 +43,7 @@ from hotel_booking.reservations.internal import (
     PostgresIdempotencyStore,
     PostgresReservationStore,
 )
+from hotel_booking.reservations.outbox import OutboxNotificationSender, OutboxRelay
 from hotel_booking.rooms import Room
 from hotel_booking.rooms.internal import (
     InMemoryFrontDesk,

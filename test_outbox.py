@@ -4,10 +4,10 @@ from __future__ import annotations
 import json
 import unittest
 
-from hotel_booking.notifications import Confirmation
-from hotel_booking.notifications.broker import Delivery
+from hotel_booking.broker import Delivery
+from hotel_booking.notifications import Confirmation, Note
 from hotel_booking.notifications.email_service import handle
-from hotel_booking.notifications.outbox import CONFIRMED_EVENT, Note, relay_one
+from hotel_booking.reservations.outbox import CONFIRMED_EVENT, relay_one
 
 
 class InMemoryOutbox:

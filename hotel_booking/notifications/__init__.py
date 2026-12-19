@@ -1,6 +1,7 @@
-"""Notifications: telling guests what happened. Public contract: Confirmation, NotificationCounts, NotificationSender."""
+"""Notifications: telling guests what happened. Public contract: Confirmation, Note, NotificationCounts, NotificationSender."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
@@ -18,6 +19,26 @@ class Confirmation:
 
 
 @dataclass(frozen=True)
+class Note:
+    """One row from the outbox table, carried to the broker and on to the email service."""
+
+    id: int
+    event: str
+    reservation_id: str
+    payload: str
+
+    def confirmation(self) -> Confirmation:
+        data = json.loads(self.payload)
+        return Confirmation(
+            data["reservationId"],
+            data["guestEmail"],
+            data["room"],
+            date.fromisoformat(data["checkIn"]),
+            date.fromisoformat(data["checkOut"]),
+        )
+
+
+@dataclass(frozen=True)
 class NotificationCounts:
     accepted: int
     rejected: int
@@ -29,4 +50,4 @@ class NotificationSender(Protocol):
     def send_confirmation(self, confirmation: Confirmation) -> None: ...
 
 
-__all__ = ["Confirmation", "NotificationCounts", "NotificationSender"]
+__all__ = ["Confirmation", "Note", "NotificationCounts", "NotificationSender"]

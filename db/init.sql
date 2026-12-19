@@ -56,8 +56,11 @@ CREATE TABLE outbox (
     UNIQUE (reservation_id, event)
 );
 
+-- P14 Step 3: Notifications owns its own schema and table, isolated from Reservations' public tables.
+CREATE SCHEMA notifications;
+
 -- P12c Step 2: idempotent email log. The primary key stops a second delivery from sending a second email.
-CREATE TABLE emails (
+CREATE TABLE notifications.emails (
     note_id        bigint      PRIMARY KEY,
     reservation_id text        NOT NULL,
     sent_at        timestamptz NOT NULL DEFAULT now()

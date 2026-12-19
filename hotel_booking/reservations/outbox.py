@@ -1,46 +1,21 @@
-"""P12c Step 2: transactional outbox and its background relay."""
+"""P14 Step 2: transactional outbox and its background relay (owned by Reservations)."""
 from __future__ import annotations
 
 import json
 import threading
-from dataclasses import dataclass
-from datetime import date
-from typing import Any, Callable, Protocol
+from typing import Callable, Protocol
 
-from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy import Engine, text
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from hotel_booking.notifications import Confirmation
+from hotel_booking.broker import describe, reconnect_quietly
+from hotel_booking.notifications import Confirmation, Note
 
 CONFIRMED_EVENT = "BookingConfirmed"
-UNREACHABLE_CLASSES = ("08", "57")
-
-
-@dataclass(frozen=True)
-class Note:
-    """One row from the outbox table, carried to the broker and on to the email service."""
-
-    id: int
-    event: str
-    reservation_id: str
-    payload: str
-
-    def confirmation(self) -> Confirmation:
-        data = json.loads(self.payload)
-        return Confirmation(
-            data["reservationId"],
-            data["guestEmail"],
-            data["room"],
-            date.fromisoformat(data["checkIn"]),
-            date.fromisoformat(data["checkOut"]),
-        )
 
 
 class OutboxNotificationSender:
-    """Writes a BookingConfirmed note into the outbox table, inside the caller's transaction."""
+    """Writes a BookingConfirmed note into the outbox table, inside the booking's transaction."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -116,24 +91,6 @@ class PostgresOutbox:
 
     def mark_sent(self, note_id: int) -> None:
         self._session.execute(text("UPDATE outbox SET sent = true WHERE id = :id"), {"id": note_id})
-
-
-def describe(error: Exception) -> str:
-    """A short, human-readable one-line reason for a background loop error."""
-    if isinstance(error, (RedisConnectionError, RedisTimeoutError)):
-        return "the broker did not answer"
-    if isinstance(error, OperationalError):
-        sqlstate = getattr(error.orig, "sqlstate", None)
-        if sqlstate is None or str(sqlstate)[:2] in UNREACHABLE_CLASSES:
-            return "the hotel database did not answer"
-    return " ".join(str(error).split())
-
-
-def reconnect_quietly(broker: Any) -> None:
-    try:
-        broker.reconnect()
-    except Exception:
-        pass
 
 
 class OutboxRelay:

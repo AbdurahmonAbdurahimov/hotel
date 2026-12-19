@@ -1,9 +1,30 @@
-"""Architecture border tests for the P06 modular monolith."""
+"""Architecture border tests for the P06 modular monolith and P14 table ownership."""
+from __future__ import annotations
+
 import ast
 import pathlib
+import re
 import unittest
+from pathlib import Path
 
 ROOT = pathlib.Path(__file__).parent / "hotel_booking"
+SOURCE = Path(__file__).parent / "hotel_booking"
+MODULE = SOURCE / "notifications"
+
+# A table named after an SQL keyword: FROM, INTO, UPDATE or JOIN, in capitals as all the app's SQL is.
+TABLE = re.compile(r"\b(?:FROM|INTO|UPDATE|JOIN)\s+([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)")
+
+
+def tables_in(file: Path) -> list[str]:
+    return TABLE.findall(file.read_text(encoding="utf-8"))
+
+
+def files(folder: Path) -> list[Path]:
+    return sorted(folder.rglob("*.py"))
+
+
+def owned_by_notifications(table: str) -> bool:
+    return table.startswith("notifications.") or table == "emails"
 
 
 def _imports_in(package_name: str) -> list[tuple[str, str]]:
@@ -42,8 +63,6 @@ class ArchitectureBorderTests(unittest.TestCase):
             "hotel_booking.rooms.internal",
             "hotel_booking.payments.internal",
             "hotel_booking.notifications.internal",
-            "hotel_booking.notifications.outbox",
-            "hotel_booking.notifications.broker",
             "hotel_booking.notifications.email_service",
         )
         violations = [
@@ -74,6 +93,27 @@ class ArchitectureBorderTests(unittest.TestCase):
                 if any(mod == f or mod.startswith(f + ".") for f in forbidden):
                     violations.append(f"{file} imports {mod}")
         self.assertEqual([], violations, f"Border violations: {violations}")
+
+
+class TableOwnershipTests(unittest.TestCase):
+    def test_only_notifications_touches_its_table(self) -> None:
+        reaches = [
+            f"{file.relative_to(SOURCE.parent).as_posix()} touches {table}"
+            for file in files(SOURCE)
+            if MODULE not in file.parents
+            for table in tables_in(file)
+            if owned_by_notifications(table)
+        ]
+        self.assertEqual([], reaches, "Only Notifications may touch notifications.emails")
+
+    def test_notifications_touches_only_its_own_schema(self) -> None:
+        reaches = [
+            f"{file.relative_to(SOURCE.parent).as_posix()} touches {table}"
+            for file in files(MODULE)
+            for table in tables_in(file)
+            if not table.startswith("notifications.")
+        ]
+        self.assertEqual([], reaches, "Notifications may touch only tables in the notifications schema")
 
 
 if __name__ == "__main__":

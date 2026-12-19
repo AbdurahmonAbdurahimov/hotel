@@ -573,17 +573,20 @@
     </mxGraphModel>
   </diagram>
   <diagram id="modules" name="Modules">
-    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
+    <mxGraphModel dx="1200" dy="850" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="850" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
         <mxCell id="modules-title" value="Module dependencies: the modular monolith" style="text;html=1;align=left;verticalAlign=top;fontSize=20;fontStyle=1;fontFamily=Helvetica;" vertex="1" parent="1">
           <mxGeometry x="40" y="20" width="1089" height="30" as="geometry" />
         </mxCell>
-        <mxCell id="modules-caption" value="Stage P06, names as in the current code. Each module is reached only through its public contract (its __init__.py). The borders are checked by test_architecture.py on every test run." style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=12;fontColor=#555555;fontFamily=Helvetica;" vertex="1" parent="1">
+        <mxCell id="modules-caption" value="Stage P14. Reservations owns booking rules, outbox, and relay (writing public.reservations and public.outbox); Broker client is shared; Notifications receives a Note and writes only notifications.emails." style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=12;fontColor=#555555;fontFamily=Helvetica;" vertex="1" parent="1">
           <mxGeometry x="40" y="52" width="1089" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="modules-reservations" value="&lt;b style=&quot;font-size:13px&quot;&gt;Reservations&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;hotel_booking/reservations&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;BookingService · Reservation · DateRange&lt;br&gt;owns the booking rule" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+        <mxCell id="modules-res-db" value="&lt;b&gt;public schema&lt;/b&gt;&lt;br&gt;reservations, outbox" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fontSize=11;fontFamily=Helvetica;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="70" y="115" width="180" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="modules-reservations" value="&lt;b style=&quot;font-size:13px&quot;&gt;Reservations&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;hotel_booking/reservations (booking.py · outbox.py)&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;booking rules · outbox · relay&lt;br&gt;BookingService · OutboxRelay" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
           <mxGeometry x="380" y="110" width="320" height="100" as="geometry" />
         </mxCell>
         <mxCell id="modules-saga" value="&lt;b style=&quot;font-size:13px&quot;&gt;Booking saga&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;hotel_booking/api_saga.py&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;BookingSaga: hold the room → charge the deposit&lt;br&gt;→ confirm, or refund and release" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#ffffff;strokeColor=#333333;" vertex="1" parent="1">
@@ -592,22 +595,37 @@
         <mxCell id="modules-rooms-contract" value="&lt;b style=&quot;font-size:13px&quot;&gt;Rooms contract&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;rooms/__init__.py&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;Room · RoomCatalog · FrontDesk" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#ffffff;strokeColor=#333333;" vertex="1" parent="1">
           <mxGeometry x="40" y="300" width="300" height="85" as="geometry" />
         </mxCell>
-        <mxCell id="modules-notif-contract" value="&lt;b style=&quot;font-size:13px&quot;&gt;Notifications contract&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;notifications/__init__.py&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;Confirmation · NotificationSender" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#ffffff;strokeColor=#333333;" vertex="1" parent="1">
+        <mxCell id="modules-notif-contract" value="&lt;b style=&quot;font-size:13px&quot;&gt;Notifications contract&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;notifications/__init__.py&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;Confirmation · NotificationSender · Note" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#ffffff;strokeColor=#333333;" vertex="1" parent="1">
           <mxGeometry x="380" y="300" width="320" height="85" as="geometry" />
         </mxCell>
         <mxCell id="modules-pay-contract" value="&lt;b style=&quot;font-size:13px&quot;&gt;Payments contract&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;payments/__init__.py&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;CardCompany · ChargeStatus · RefundStatus" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#ffffff;strokeColor=#333333;" vertex="1" parent="1">
           <mxGeometry x="800" y="300" width="330" height="85" as="geometry" />
         </mxCell>
         <mxCell id="modules-rooms-internal" value="&lt;b style=&quot;font-size:13px&quot;&gt;Rooms internal&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;rooms/internal.py&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;InMemoryRoomCatalog · PostgresRoomCatalog&lt;br&gt;InMemoryFrontDesk · PostgresFrontDesk" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#e1d5e7;strokeColor=#9673a6;dashed=1;" vertex="1" parent="1">
-          <mxGeometry x="40" y="480" width="300" height="100" as="geometry" />
+          <mxGeometry x="40" y="460" width="300" height="100" as="geometry" />
         </mxCell>
-        <mxCell id="modules-notif-internal" value="&lt;b style=&quot;font-size:13px&quot;&gt;Notifications internal&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;internal.py · outbox.py · broker.py · email_service.py&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;EmailNotificationSender · SmsNotificationSender&lt;br&gt;QueuedNotificationSender · OutboxNotificationSender" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#e1d5e7;strokeColor=#9673a6;dashed=1;" vertex="1" parent="1">
-          <mxGeometry x="380" y="480" width="320" height="100" as="geometry" />
+        <mxCell id="modules-notif-internal" value="&lt;b style=&quot;font-size:13px&quot;&gt;Notifications internal&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;internal.py · email_service.py&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;EmailNotificationSender · SmsNotificationSender&lt;br&gt;QueuedNotificationSender · EmailService" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#e1d5e7;strokeColor=#9673a6;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="380" y="460" width="320" height="100" as="geometry" />
         </mxCell>
         <mxCell id="modules-pay-internal" value="&lt;b style=&quot;font-size:13px&quot;&gt;Payments internal&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;payments/internal.py&lt;/i&gt;&lt;hr size=&quot;1&quot;&gt;InMemoryCardCompany · PostgresCardCompany" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=4;fontSize=12;fontFamily=Helvetica;fillColor=#e1d5e7;strokeColor=#9673a6;dashed=1;" vertex="1" parent="1">
-          <mxGeometry x="800" y="480" width="330" height="100" as="geometry" />
+          <mxGeometry x="800" y="460" width="330" height="100" as="geometry" />
         </mxCell>
-        <mxCell id="modules-c1" value="uses" style="html=1;rounded=0;fontSize=11;labelBackgroundColor=#ffffff;fontFamily=Helvetica;edgeStyle=orthogonalEdgeStyle;endArrow=open;endSize=12;dashed=1;exitX=0;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="modules-reservations" target="modules-rooms-contract">
+        <mxCell id="modules-broker" value="&lt;b&gt;Broker client (shared)&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;color:#555555&quot;&gt;hotel_booking/broker.py&lt;/i&gt;" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=11;fontFamily=Helvetica;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="380" y="605" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="modules-notif-db-box" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#b85450;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="565" y="590" width="225" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="modules-notif-db" value="&lt;b&gt;notifications&lt;/b&gt;&lt;br&gt;emails" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fontSize=11;fontFamily=Helvetica;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="615" y="598" width="125" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="modules-notif-db-label" value="&lt;b style=&quot;color:#b85450&quot;&gt;Only Notifications touches notifications.emails&lt;/b&gt;" style="text;html=1;align=center;verticalAlign=middle;fontSize=10;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="568" y="666" width="220" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="modules-res-to-db" value="its own tables" style="html=1;rounded=0;fontSize=11;labelBackgroundColor=#ffffff;fontFamily=Helvetica;edgeStyle=orthogonalEdgeStyle;endArrow=open;endSize=10;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="modules-reservations" target="modules-res-db">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="modules-c1" value="uses" style="html=1;rounded=0;fontSize=11;labelBackgroundColor=#ffffff;fontFamily=Helvetica;edgeStyle=orthogonalEdgeStyle;endArrow=open;endSize=12;dashed=1;exitX=0.2;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="modules-reservations" target="modules-rooms-contract">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="modules-c2" value="uses" style="html=1;rounded=0;fontSize=11;labelBackgroundColor=#ffffff;fontFamily=Helvetica;edgeStyle=orthogonalEdgeStyle;endArrow=open;endSize=12;dashed=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="modules-reservations" target="modules-notif-contract">
@@ -633,7 +651,7 @@
             <Array as="points">
               <mxPoint x="668" y="250" />
               <mxPoint x="750" y="250" />
-              <mxPoint x="750" y="530" />
+              <mxPoint x="750" y="510" />
             </Array>
           </mxGeometry>
         </mxCell>
@@ -642,11 +660,26 @@
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="modules-c10" value="&lt;b&gt;How to read this diagram&lt;/b&gt;&lt;br&gt;&lt;b&gt;Green&lt;/b&gt;: the module that owns the booking rule.&lt;br&gt;&lt;b&gt;White&lt;/b&gt;: a public contract, the only names other modules may import.&lt;br&gt;&lt;b&gt;Purple, dashed&lt;/b&gt;: internal code, hidden behind its contract.&lt;br&gt;&lt;b&gt;Dashed open arrow&lt;/b&gt; (uses): an import in the code.&lt;br&gt;&lt;b&gt;Dashed hollow triangle&lt;/b&gt; (implements): keeps the contract's promise.&lt;br&gt;&lt;span style=&quot;color:#b85450&quot;&gt;&lt;b&gt;Red arrow&lt;/b&gt;: a dependency the architecture test forbids.&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;spacingRight=8;fillColor=#f5f5f5;strokeColor=#999999;fontSize=11;fontFamily=Helvetica;" vertex="1" parent="1">
-          <mxGeometry x="40" y="630" width="540" height="112" as="geometry" />
+        <mxCell id="modules-res-to-broker" value="publishes a Note" style="html=1;rounded=0;fontSize=11;labelBackgroundColor=#ffffff;fontFamily=Helvetica;edgeStyle=orthogonalEdgeStyle;endArrow=open;endSize=10;dashed=1;exitX=0.05;exitY=1;entryX=0;entryY=0.5;" edge="1" parent="1" source="modules-reservations" target="modules-broker">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="396" y="250" />
+              <mxPoint x="360" y="250" />
+              <mxPoint x="360" y="635" />
+            </Array>
+          </mxGeometry>
         </mxCell>
-        <mxCell id="modules-c11" value="&lt;b&gt;Rules checked by test_architecture.py&lt;/b&gt;&lt;br&gt;• Reservations imports only the public contracts of other modules,&lt;br&gt;&amp;nbsp;&amp;nbsp;never their internal, outbox, broker or email_service files.&lt;br&gt;• Rooms depends on no other module.&lt;br&gt;• Payments and Notifications never import Reservations.&lt;br&gt;• Only main.py and the tests name the internal classes." style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;spacingRight=8;fillColor=#f5f5f5;strokeColor=#999999;fontSize=11;fontFamily=Helvetica;" vertex="1" parent="1">
-          <mxGeometry x="600" y="630" width="529" height="112" as="geometry" />
+        <mxCell id="modules-broker-to-notif" value="hands it over" style="html=1;rounded=0;fontSize=11;labelBackgroundColor=#ffffff;fontFamily=Helvetica;edgeStyle=orthogonalEdgeStyle;endArrow=open;endSize=10;dashed=1;exitX=0.5;exitY=0;entryX=0.25;entryY=1;" edge="1" parent="1" source="modules-broker" target="modules-notif-internal">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="modules-notif-to-db" value="its own table" style="html=1;rounded=0;fontSize=11;labelBackgroundColor=#ffffff;fontFamily=Helvetica;edgeStyle=orthogonalEdgeStyle;endArrow=open;endSize=10;exitX=0.92;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="modules-notif-internal" target="modules-notif-db">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="modules-c10" value="&lt;b&gt;How to read this diagram&lt;/b&gt;&lt;br&gt;&lt;b&gt;Green&lt;/b&gt;: the module that owns the booking rule, outbox, and relay.&lt;br&gt;&lt;b&gt;Yellow&lt;/b&gt;: shared broker client outside every module.&lt;br&gt;&lt;b&gt;White&lt;/b&gt;: a public contract, the only names other modules may import.&lt;br&gt;&lt;b&gt;Purple, dashed&lt;/b&gt;: internal code, hidden behind its contract.&lt;br&gt;&lt;b&gt;Cylinders&lt;/b&gt;: each module's own database schema and tables.&lt;br&gt;&lt;span style=&quot;color:#b85450&quot;&gt;&lt;b&gt;Red&lt;/b&gt;: forbidden cross-module import or table access (checked by test_architecture.py).&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;spacingRight=8;fillColor=#f5f5f5;strokeColor=#999999;fontSize=11;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="40" y="710" width="540" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="modules-c11" value="&lt;b&gt;Rules checked by test_architecture.py&lt;/b&gt;&lt;br&gt;• Reservations imports only public contracts of other modules,&lt;br&gt;&amp;nbsp;&amp;nbsp;never their internal or email_service files (broker.py is shared).&lt;br&gt;• Rooms depends on no other module.&lt;br&gt;• Payments and Notifications never import Reservations.&lt;br&gt;• Only Notifications touches notifications.emails; Notifications never touches booking tables." style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;spacingRight=8;fillColor=#f5f5f5;strokeColor=#999999;fontSize=11;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="600" y="710" width="529" height="112" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
